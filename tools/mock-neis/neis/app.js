@@ -11,6 +11,13 @@
     SPEC.roles = SPEC.roles.filter((c) => !['002002', '118001', '002003', '101000'].includes(c));
   }
   const QUIRK_REOPEN = new URLSearchParams(location.search).get('quirk') === 'reopen';
+  // &quirk=clubask (가설): 동아리활동관리(담임용)에서 넣은 내용이 있는 채로 다른 학생을 고르면 묻는 창을 띄운다
+  const QUIRK_CLUBASK = new URLSearchParams(location.search).get('quirk') === 'clubask';
+  const ELEM = new URLSearchParams(location.search).get('school') === 'elem';
+  // 초등(2022 개정) 학급담임 창체 화면 이름은 '자율·자치활동(자율활동)관리' 로 가정한다 (부서장 메뉴의 이름, 2026-10-11 수집).
+  //  수집 자료(screen.do)에는 '자율활동관리' 로 있으므로 그 구조를 쓴다.
+  const SCREEN_ALIAS = ELEM ? { '자율·자치활동(자율활동)관리': '자율활동관리' } : {};
+  if (ELEM) SPEC.menus.forEach((m) => { if (m.code === '002001_AMGHS40882') m.name = '자율·자치활동(자율활동)관리'; });
   const KIDS = {};
   SPEC.menus.forEach((m) => { (KIDS[m.parent] = KIDS[m.parent] || []).push(m.code); });
   Object.values(KIDS).forEach((k) => k.sort());   // NEIS menu codes run in display order (AMCMC40043, 40044 …)
@@ -337,7 +344,7 @@
       if (QUIRK_REOPEN) {
         t.panel.dataset.resetting = '1';
         setTimeout(async () => {
-          const res = await api('screen.do', { name });
+          const res = await api('screen.do', { name: SCREEN_ALIAS[name] || name });
           host.textContent = '';
           delete t.panel.dataset.resetting;
           if (FLOWS[name]) FLOWS[name](host, res.screen, res); else genericScreen(host, res.screen, res);
@@ -346,7 +353,7 @@
       }
       setTimeout(async () => {
         busy(true, t.panel);
-        const res = await api('screen.do', { name });
+        const res = await api('screen.do', { name: SCREEN_ALIAS[name] || name });
         await new Promise((r) => setTimeout(r, 300));
         busy(false, t.panel);
         host.textContent = '';
@@ -360,7 +367,7 @@
     busy(true, host.parentElement);
     await api('menuCheckAuth.do', { menu: name });
     if (BOXES[name]) { busy(false, host.parentElement); return BOXES[name](host); }
-    const res = await api('screen.do', { name });
+    const res = await api('screen.do', { name: SCREEN_ALIAS[name] || name });
     busy(false, host.parentElement);
     if (res.error) {
       host.append(el('div', { class: 'screen' }, appHead(name), el('p', { class: 'note', text: '이 화면은 수집 자료에 구조가 없어 연습장에 없습니다.' })));
@@ -655,8 +662,12 @@
   const BY_SUBJECT_REAL = [['학년도', ['2026', '2025'], '2026'], ['학기', ['1학기', '2학기'], '2학기'], ['과정', ['주간'], '주간'],
     ['계열/학년/학과', [NONE, '1', '2', '3'], '1'], ['과목', [NONE, '공통수학2(4)', '실용 수학(4)', '확률과 통계'], '공통수학2(4)'],
     ['강의실', [NONE, '5', '6', '2', '3-1'], '5']];
+  // 창체 조회조건: 중고등은 2026-10-11 정식 나이스 수집대로 학년도·과정·계열/학년/학과·반, 초등은 학년도·학년·반 (가정)
+  const CREATIVE_CONDS = ELEM
+    ? [['학년도', ['2026', '2025'], '2026'], ['학년', [NONE, '1', '2', '3', '4', '5', '6'], NONE], ['반', [NONE, '1', '2', '3', '4', '5'], NONE]]
+    : [['학년도', ['2026', '2025'], '2026'], ['과정', ['주간'], '주간'], ['계열/학년/학과', [NONE, '1', '2', '3'], NONE], ['반', [NONE, '1', '2', '3', '4', '5', '6', '7', '8'], NONE]];
   const CREATIVE = (extra = []) => ({
-    by: 'class', onoff: true, subtabs: ['학생부자료기록', '누가기록'], text: '특기사항', limit: 1500, unit: 'byte',
+    by: 'class', conds: CREATIVE_CONDS, onoff: true, subtabs: ['학생부자료기록', '누가기록'], text: '특기사항', limit: 1500, unit: 'byte',
     cols: [['번호', 56], ['성명', 90], ['학생부 이수시간', 90, 'input'], ['누가기록 이수시간 합계', 110], ['특기사항', 0, 'textarea'], ...extra, ['글자수', 96, 'count'], ['위탁/공동', 70]],
     btns: ['이수시간반영', '입력창축소', '입력창확대', '저장', '삭제', '출력'],
   });
@@ -773,7 +784,7 @@
       if (miss) return alert(`${miss[0]}을(를) 선택하십시오.`);
       const k = cfg.by === 'subject' ? `${c['학년도']}|${c['학기']}|${c['과목']}|${c['강의실']}`
         : cfg.by === 'elem' ? `${c['학년도']}|${c['학기']}|${c['학년']}|${c['반']}|${c['교과(목)']}`
-        : `${c['학년도']}|${c['학년']}|${c['반']}` + (cfg.semester ? `|${c['학기']}` : '');
+        : `${c['학년도']}|${c['학년'] ?? c['계열/학년/학과']}|${c['반']}` + (cfg.semester ? `|${c['학기']}` : '');
       busy(true, root);
       const r = await api('roster.do', { screen: sc.name, key: k, cond: c });
       busy(false, root);
@@ -841,6 +852,92 @@
           }, { cls: 'btn-primary' }), button('취소', () => close(false), { cls: 'btn-outline' })));
       }, { width: 560 });
     }
+  }
+
+  // ── 창체 동아리활동관리(담임용): 왼쪽 학생목록 + 오른쪽 학생부자료기록 목록 (2026-10-11 정식 나이스 수집의 표 두 개) ──
+  //  학생을 고르면 오른쪽 표에 그 학생의 동아리 행이 나온다. 연습장 명단 규칙:
+  //  번호가 9의 배수인 학생은 동아리 2개(정규 + 자율), 학적변동(전출) 학생은 동아리 없음, 나머지는 1개.
+  //  학생을 바꿔도 넣은 내용은 화면에 남아 있다가 [저장] 때 한꺼번에 저장된다 (&quirk=clubask 면 바꿀 때 묻는다).
+  function clubScreen(host, sc) {
+    const root = frame(host, sc, sc.name);
+    const LIMIT = 1500;
+    const CLUBS = ['수학탐구반', '과학실험반', '영어회화반', '방송반'];
+    const ctl = {};
+    let key = null, roster = [], cur = -1;
+    const pending = new Map();   // 학생 번호 → { 특기사항#k: 문구 }
+    root.append(el('div', { class: 'rec-top' }, subTabs(['학생부자료', '이수시간계산내역', '누가기록'], () => {}, 'rec-tabs'), el('div')));
+    const box = el('div', { class: 'cl-control cl-container search-box', id: uid() });
+    CREATIVE_CONDS.forEach(([n, opts, v]) => { ctl[n] = combo(n, opts, v); box.append(field(label(n, { required: true }), ctl[n])); });
+    box.append(el('div', { class: 'search-btn' }, button('조회', () => load(), { cls: 'btn-primary btn-i-search', ico: 'search' })));
+    const master = grid('학생목록', [{ name: '번호', key: '번호', width: 56, align: 'center' }, { name: '성명', key: '성명', width: 90 }, { name: '학적변동', key: '학적변동', width: 70 }],
+      { select: false, virtual: false, scrollbar: true, height: 420, rowHeight: 34, emptyText: '데이터를 조회해 주십시오.', onRowClick: (r, ri) => pick(ri) });
+    const detail = grid('학생부자료기록 목록', [{ name: '동아리 부서구분', key: '동아리 부서구분', width: 100, align: 'center' }, { name: '부서명', key: '부서명', width: 110 },
+      { name: '이수시간', key: '이수시간', width: 70, align: 'center' }, { name: '특기사항', key: '특기사항' }, { name: '글자수', key: '글자수', width: 96, align: 'center' },
+      { name: '스포츠클럽 정보변경여부', key: '스포츠클럽', width: 90, align: 'center' }],
+    { select: true, virtual: false, height: 420, rowHeight: 90, editors: { 특기사항: { kind: 'textarea' } }, emptyText: '학생을 선택해 주십시오.',
+      onEdit: (ri, k, v) => { if (k === '특기사항') detail.setCell(ri, '글자수', `${BYTES(v)}/${LIMIT}`); } });
+    const stash = () => {
+      if (cur < 0) return;
+      const no = roster[cur].no;
+      detail.edits().forEach(({ row, changes }) => {
+        if (changes['특기사항'] !== undefined && changes['특기사항'] !== row['특기사항']) pending.set(no, { ...(pending.get(no) || {}), [row._k]: changes['특기사항'] });
+      });
+    };
+    async function pick(ri) {
+      if (ri === cur) return;
+      if (QUIRK_CLUBASK && cur >= 0 && detail.edits().length) {
+        if (!(await confirm('변경된 내용이 있습니다. 저장하지 않고 다른 학생으로 이동하시겠습니까?'))) { master.setCurrent(cur); return; }
+      }
+      stash();
+      cur = ri;
+      const st = roster[ri];
+      busy(true, root);
+      await new Promise((r) => setTimeout(r, 250));
+      busy(false, root);
+      const recs = st.change ? [] : (st.no % 9 === 0 ? [['정규', CLUBS[st.no % 4]], ['자율', '독서토론반']] : [['정규', CLUBS[st.no % 4]]]);
+      const saved = st.texts || {};
+      detail.setRows(recs.map(([kind, name], k) => {
+        const t = saved[`특기사항#${k}`] || '';
+        return { _k: `특기사항#${k}`, '동아리 부서구분': kind, 부서명: name, 이수시간: '34', 특기사항: t, 글자수: `${BYTES(t)}/${LIMIT}`, 스포츠클럽: '' };
+      }));
+      const p = pending.get(st.no) || {};
+      detail.rows().forEach((row, k) => { if (p[row._k] !== undefined) detail.setEdit(k, '특기사항', p[row._k]); });
+    }
+    async function load(keep = false) {
+      if (root.closest('[role=tabpanel]')?.dataset.resetting) return;
+      const c = Object.fromEntries(CREATIVE_CONDS.map(([n]) => [n, ctl[n].value()]));
+      const miss = CREATIVE_CONDS.find(([n]) => c[n] === NONE);
+      if (miss) return alert(`${miss[0]}을(를) 선택하십시오.`);
+      const k = `${c['학년도']}|${c['학년'] ?? c['계열/학년/학과']}|${c['반']}`;
+      busy(true, root);
+      const r = await api('roster.do', { screen: sc.name, key: k, cond: c });
+      busy(false, root);
+      key = k;
+      roster = r.students;
+      if (!keep) pending.clear();
+      cur = -1;
+      master.setRows(roster.map((st) => ({ 번호: st.no, 성명: st.name, 학적변동: st.change })), { keep });
+      detail.setRows([]);
+    }
+    async function save() {
+      stash();
+      if (!pending.size) return alert('변경된 내용이 없습니다.');
+      const over = [...pending.entries()].find(([, ch]) => Object.values(ch).some((v) => BYTES(v) > LIMIT));
+      if (over) return error(`${over[0]}번 학생의 특기사항이(가) 입력 가능한 바이트(${LIMIT})를 초과하였습니다.`);
+      if (!(await confirm('저장하시겠습니까?'))) return;
+      busy(true, root);
+      const r = await api('record_save.do', { screen: sc.name, key, changes: Object.fromEntries(pending) });
+      busy(false, root);
+      await alert(r.message || '저장되었습니다.');
+      await load(true);
+    }
+    const acts = [button('그리드 축소', () => {}, { cls: 'btn-outline btn-pm', label: '그리드 축소' }), button('그리드 확대', () => {}, { cls: 'btn-outline btn-pm', label: '그리드 확대' }),
+      button('행추가', () => alert('행추가: 연습용 환경에서는 지원하지 않습니다.'), { cls: 'btn-primary' }),
+      button('행삭제', () => alert('행삭제: 연습용 환경에서는 지원하지 않습니다.'), { cls: 'btn-navy' }),
+      button('저장', save, { cls: 'btn-primary' }), button('위탁/공동', () => alert('위탁/공동: 연습용 환경에서는 지원하지 않습니다.'), { cls: 'btn-primary' })];
+    root.append(box, el('div', { class: 'rec-view', style: 'display:flex;gap:12px;align-items:flex-start' },
+      el('div', { style: 'flex:0 0 260px' }, gridHead('학생목록', master), master),
+      el('div', { style: 'flex:1 1 auto;min-width:0' }, gridHead('학생부자료기록 목록', detail, ...acts), detail)));
   }
 
   const FLOWS = {
@@ -1087,4 +1184,6 @@
     },
   };
   Object.keys(RECORD).forEach((n) => { FLOWS[n] = (host, sc, res) => recordScreen(host, sc, res, RECORD[n]); });
+  FLOWS['동아리활동관리(담임용)'] = (host, sc) => clubScreen(host, sc);
+  Object.entries(SCREEN_ALIAS).forEach(([n, real]) => { if (FLOWS[real]) FLOWS[n] = FLOWS[real]; });
 })();

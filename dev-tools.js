@@ -522,6 +522,28 @@
       query: { year: '2026', semester: '2', grade: '3', ban: '1' },
       students: TEN.map((n) => ({ ban: '1', no: n, name: '', text: `[예시 ${n}번] 행발 예시 문장입니다.` })),
     },
+    // 창체 (모의 나이스 학급담임 3학년 1반 명단)
+    creative: {
+      type: 'NEISSHOT_DATA', category: 'creative', subject: '',
+      query: { year: '2026', grade: '3', ban: '1' },
+      students: TEN.map((n) => ({ ban: '1', no: n, name: '', text: `[예시 ${n}번] 자율활동 예시 문장입니다.` })),
+    },
+    career: {
+      type: 'NEISSHOT_DATA', category: 'career', subject: '',
+      query: { year: '2026', grade: '3', ban: '1' },
+      students: TEN.map((n) => ({ ban: '1', no: n, name: '', text: `[예시 ${n}번] 진로활동 예시 문장입니다.` })),
+    },
+    club: {
+      type: 'NEISSHOT_DATA', category: 'club', subject: '',
+      query: { year: '2026', grade: '3', ban: '1' },
+      students: TEN.map((n) => ({ ban: '1', no: n, name: '', text: `[예시 ${n}번] 동아리활동 예시 문장입니다.` })),
+    },
+    // 교과학습발달: 초등 학기말종합의견 (모의 나이스 ?school=elem 6학년 1반 국어)
+    subject: {
+      type: 'NEISSHOT_DATA', category: 'subject', subject: '국어',
+      query: { year: '2026', semester: '2', grade: '6', ban: '1', subject: '국어' },
+      students: TEN.map((n) => ({ ban: '1', no: n, name: '', text: `[예시 1/${n}] 교과학습발달 예시 문장입니다.` })),
+    },
   };
   // 학생 한 명을 한 줄로 보여 주는 JSON (길어도 읽기 쉽게)
   const pretty = (p) => {
@@ -539,6 +561,9 @@
   // 예시 버튼은 채우고 바로 받는다 (JSON 을 고쳤으면 [이 데이터로 받기]로 다시 받는다)
   document.getElementById('btnDevSampleSeteuk')?.addEventListener('click', () => { showSample(SAMPLES.seteuk); sendSample(); });
   document.getElementById('btnDevSampleBehavior')?.addEventListener('click', () => { showSample(SAMPLES.behavior); sendSample(); });
+  for (const k of ['creative', 'career', 'club', 'subject']) {
+    document.getElementById(`btnDevSample-${k}`)?.addEventListener('click', () => { showSample(SAMPLES[k]); sendSample(); });
+  }
   // 과세특 묶음 예시: 지금 과세특 화면의 학년·과목·강의실 목록에서 서로 다른 조합 3개를 골라,
   //  조합마다 조회해 실제 명단 앞 10명(반/번호·성명)으로 묶음을 만들고 받는다.
   //  · 모의 나이스: 자동 입력이 묶음마다 [저장]까지 한다
@@ -660,7 +685,9 @@
     const label = `${grid.getAttribute('aria-label') || ''} ${plain(panel.querySelector('h1, .title, [role=heading]'))} ${tabNames.join(' ')}`;
     // 초등 학급담임의 학기말종합의견은 교과 세특이라 과세특(seteuk)으로 보낸다 (issamGPT 와 같은 분류)
     // 행동특성을 먼저 본다 (행발 화면 메뉴 경로에도 '종합의견'이 들어 있다)
-    const category = /행동특성/.test(label) ? 'behavior' : /세부능력|학기말종합의견/.test(label.replace(/\s+/g, '')) ? 'seteuk' : /창의적|자율|동아리|진로활동/.test(label) ? 'creative' : /종합의견|교과학습/.test(label) ? 'subject' : '';
+    //  창체는 동아리·진로·자율로 나눈다 (자동 입력 화면이 다름)
+    const category = /행동특성/.test(label) ? 'behavior' : /세부능력|학기말종합의견/.test(label.replace(/\s+/g, '')) ? 'seteuk'
+      : /동아리/.test(label) ? 'club' : /진로활동/.test(label) ? 'career' : /창의적|자율/.test(label) ? 'creative' : /종합의견|교과학습/.test(label) ? 'subject' : '';
     const q = { year: val('학년도'), semester: val('학기'), grade: val('계열/학년/학과') || val('학년'), ban: val('반'), subject: val('과목') || val('교과(목)'), room: val('강의실') };
     const order = [...seen.keys()].sort((a, b) => a - b);
     return { here: true, ok: true, screen: label.replace(/\s+/g, ' ').trim().slice(0, 80), keyName: plain(keyH), keys: order.map((ri) => seen.get(ri)), names: nameCol != null ? order.map((ri) => names.get(ri) || '') : null, category, query: q };
@@ -766,7 +793,7 @@
       if (!r) { setSampleStatus('나이스 화면을 찾지 못했습니다.'); return; }
       if (!r.ok) { setSampleStatus(r.error); return; }
       // 어느 화면인지 모르면 과세특으로 짐작하지 않는다 (행발 화면에서 과세특으로 받던 일, 2026-11-26)
-      if (!r.category) { setSampleStatus(`이 화면이 행발인지 과세특인지 알 수 없습니다. (${r.screen || '화면 이름 없음'})\n행동특성및종합의견 또는 과목별세부능력및특기사항/학기말종합의견 화면에서 누르세요.`); return; }
+      if (!r.category) { setSampleStatus(`어느 화면인지 알 수 없습니다. (${r.screen || '화면 이름 없음'})\n행동특성및종합의견, 과목별세부능력및특기사항/학기말종합의견, 창체(자율·진로·동아리) 화면에서 누르세요.`); return; }
       const cat = r.category;
       const query = Object.fromEntries(Object.entries(r.query).filter(([, v]) => v));
       // 과목은 나이스 표기 '공통수학2(4)' 에서 괄호 앞만 보내도 맞춰진다 (형식 문서와 같게)

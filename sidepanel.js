@@ -42,7 +42,9 @@ if (nsModalOverlay) nsModalOverlay.addEventListener('click', (e) => {
 const CATEGORY_LABELS = {
   subject: '교과발달사항 특기사항',
   seteuk: '과목별 세부능력 및 특기사항',
-  creative: '창의적 체험활동 특기사항',
+  creative: '창의적 체험활동(자율) 특기사항',
+  club: '창의적 체험활동(동아리) 특기사항',
+  career: '창의적 체험활동(진로) 특기사항',
   behavior: '행동발달 특기사항',
   reading: '독서활동상황',
 };
@@ -59,14 +61,29 @@ const SOURCE_GUIDES = [
   {
     keys: ['subject', '교과학습발달', '교과발달사항', '교과발달', '교과'],
     sourceLabel: '교과학습발달',
-    menuPath: '학급담임-학생평가-학기말종합의견',
+    menuPath: '학급담임-성적-학생평가-학기말종합의견',
     tabCount: 3,
     titleType: 'subject',
   },
+  // 창체: 동아리·진로를 먼저 찾는다 ('창체' 만 오면 예전처럼 자율로 본다)
   {
-    keys: ['creative', '창체', '창의적체험활동', '자율자치활동', '자율활동'],
-    sourceLabel: '창체',
-    menuPath: '학급담임-창의적체험활동-자율자치활동(자율활동)관리',
+    keys: ['club', '동아리'],
+    sourceLabel: '창체(동아리)',
+    menuPath: '학급담임-창의적체험활동-동아리활동관리(담임용)',
+    tabCount: 2,
+    titleType: 'club',
+  },
+  {
+    keys: ['career', '진로활동', '진로'],
+    sourceLabel: '창체(진로)',
+    menuPath: '학급담임-창의적체험활동-진로활동관리',
+    tabCount: 2,
+    titleType: 'career',
+  },
+  {
+    keys: ['creative', '자율자치활동', '자율활동', '자율', '창체', '창의적체험활동'],
+    sourceLabel: '창체(자율)',
+    menuPath: '학급담임-창의적체험활동-자율·자치활동(자율활동)관리 (또는 자율활동관리)',
     tabCount: 2,
     titleType: 'creative',
   },
@@ -101,7 +118,7 @@ function getSourceGuide(category) {
 
   return {
     sourceLabel: CATEGORY_LABELS[category] || category || DEFAULT_SOURCE_GUIDE.sourceLabel,
-    menuPath: '지원되는 소스: 과세특, 교과학습발달, 창체, 행발',
+    menuPath: '지원되는 소스: 과세특, 교과학습발달, 창체(자율·진로·동아리), 행발',
     tabCount: DEFAULT_SOURCE_GUIDE.tabCount,
   };
 }
@@ -114,7 +131,9 @@ function previewTitleText(category, subject = '') {
   if (guide.titleType === 'subject') {
     return `교과${subjectLabel ? `(${subjectLabel})` : ''} 학기말종합의견 미리보기`;
   }
-  if (guide.titleType === 'creative') return '창체 자율활동관리 미리보기';
+  if (guide.titleType === 'creative') return '창체 자율활동 미리보기';
+  if (guide.titleType === 'club') return '창체 동아리활동 미리보기';
+  if (guide.titleType === 'career') return '창체 진로활동 미리보기';
   if (guide.titleType === 'behavior') return '행동특성및종합의견 미리보기';
   if (guide.titleType === 'seteuk') return `과세특${subjectLabel ? `(${subjectLabel})` : ''} 미리보기`;
 
@@ -128,15 +147,34 @@ function applyCategoryTitle(category, subject = '') {
 }
 
 // 화면을 찾아 들어가 자동으로 넣을 수 있는 종류 (그 밖은 커서를 둔 칸부터 넣는 예전 방식)
+//  open: 나이스에서 화면을 여는 방법
+//    seteuk: 과세특 (교과담임, 없으면 초등 학급담임 학기말종합의견) / elementary: 초등 학기말종합의견
+//    { folder, leaves }: 담임 역할 › 메가메뉴 폴더 › 왼쪽 메뉴 화면 (runNeisQuery). leaves 는 이름 후보 (앞의 것 먼저)
 const AUTO_SCREENS = {
-  seteuk: { label: '과세특', button: '과세특 자동 입력' },
-  behavior: { label: '행특', button: '행특 자동 입력' },
+  seteuk: { label: '과세특', button: '과세특 자동 입력', open: 'seteuk' },
+  // 교과학습발달: 초등 학급담임 › 성적 › 학생평가 › 학기말종합의견 (초등 과세특과 같은 화면)
+  subject: { label: '교과학습발달', button: '교과학습발달 자동 입력', open: 'elementary' },
+  behavior: { label: '행특', button: '행특 자동 입력', open: { folder: '행동특성및종합의견', leaves: ['행동특성및종합의견'] } },
+  // 창체 화면 이름: 2026-10-11 정식 나이스 수집 (학급담임 › 창의적체험활동). 2022 개정 학년은 '자율·자치활동(자율활동)관리'
+  creative: { label: '창체 자율', button: '창체(자율) 자동 입력',
+    open: { folder: '창의적체험활동', leaves: ['자율·자치활동(자율활동)관리', '자율·자치활동관리', '자율활동관리'] } },
+  career: { label: '창체 진로', button: '창체(진로) 자동 입력', open: { folder: '창의적체험활동', leaves: ['진로활동관리'] } },
+  // 동아리(담임용)는 왼쪽 학생목록에서 학생을 골라 오른쪽 표에 넣는 화면이라 넣는 방법이 다르다 (injectClubInPage)
+  club: { label: '창체 동아리', button: '창체(동아리) 자동 입력', master: true,
+    open: { folder: '창의적체험활동', leaves: ['동아리활동관리(담임용)'], noEditor: true } },
 };
 const DEFAULT_CAUTION = '⚠️ 실행 전 NEIS에서 입력할 첫 칸을 클릭해 커서가 깜박이는지 꼭 확인하세요.';
 const AUTO_CAUTION = '⚠️ 나이스에 로그인만 해 두세요. 화면을 찾아 열고 조회한 뒤 반/번호에 맞춰 넣습니다. 2차인증 번호는 직접 넣어 주세요.';
-function autoScreenOf(category) {
+// 자동 입력(화면 열기 → 조회 → 학생 맞춰 넣기)은 학생별 반·번호(students)가 있는 데이터일 때만 한다.
+//  문장만(rows) 온 데이터는 웹스토어판(1.4)과 같이 사용자가 화면을 열고 첫 칸을 클릭한 뒤 넣는다.
+//  issamGPT production(2026-12-03 기준) 초등 AI평어는 문장만 보내므로 이 확장을 먼저 배포해도 지금처럼 동작하고,
+//  웹이 students·query 를 보내기 시작하면 그때부터 자동 입력이 된다.
+let dataHasStudents = false;
+let currentCategory = '';
+function autoScreenOf(category, hasStudents = dataHasStudents) {
   const t = getSourceGuide(category || '').titleType;
-  return AUTO_SCREENS[t] ? t : null;
+  if (!AUTO_SCREENS[t] || !hasStudents) return null;
+  return t;
 }
 function applyExecMode(category) {
   const auto = autoScreenOf(category);
@@ -147,6 +185,7 @@ function applyExecMode(category) {
 }
 
 function applySourceGuide(category) {
+  currentCategory = category || '';
   applyExecMode(category);
   const guide = getSourceGuide(category);
   const sourceLabel = document.getElementById('menuSourceLabel');
@@ -166,6 +205,9 @@ function groupLabel(g, i) {
 }
 //  query: 받은 조회조건. 학생에게 반이 없으면 (묶음 또는 전체) 조회조건의 반을 보여 준다
 function renderTable(lines, students = null, groups = null, query = null) {
+  // 자동 입력 여부가 학생별 반·번호 유무에 따라 달라지므로 실행 버튼 글을 다시 맞춘다
+  dataHasStudents = !!students?.some(Boolean);
+  applyExecMode(currentCategory);
   tableBody.innerHTML = '';
   rowCountDisplay.innerText = `${lines.length}건`;
 
@@ -1265,10 +1307,26 @@ async function runAutoInput(screen) {
   try {
     // 1) 화면 열기 (한 번)
     say(`${label}: 나이스 화면 여는 중... (2차인증 창이 뜨면 번호를 넣어 주세요)`);
+    const how = AUTO_SCREENS[screen].open;
+    // 담임 화면(행특·창체)은 학년·반으로 조회한다. 과목·강의실은 그 화면에 없으므로 뺀다.
+    //  issamGPT 중고등 AI평어는 행특에도 과세특처럼 { grade, subject: '', room } 을 보내고 반(ban)이 없다 (nas develop 2026-12-02):
+    //  반은 query.ban → 학생들의 반(모두 같을 때) → 강의실 숫자 순으로 쓴다.
+    if (typeof how === 'object') {
+      for (const p of plan) {
+        const q = p.g.query || {};
+        const bans = [...new Set(p.idx.map((k) => students?.[k]?.ban).filter(Boolean))];
+        const room = (String(q.room || '').match(/\d+/g) || []).pop();
+        const ban = q.ban || (bans.length === 1 ? bans[0] : '') || room || '';
+        const cq = Object.fromEntries(Object.entries({ year: q.year, semester: q.semester, grade: q.grade, ban }).filter(([, v]) => v));
+        p.g = { ...p.g, query: Object.keys(cq).length ? cq : null };
+      }
+    }
     const q0 = plan[0].g.query || {};
-    let opened = screen === 'seteuk'
-      ? pickNeisFrameResult(await run(openSeteukScreen, [NEIS_PAGE_TIMEOUTS, 'secondary']))
-      : pickNeisFrameResult(await run(runNeisQuery, [{ grade: q0.grade || '', cls: q0.ban || '' }, '행동특성및종합의견', NEIS_PAGE_TIMEOUTS, false]));
+    let opened = how === 'seteuk' || how === 'elementary'
+      ? pickNeisFrameResult(await run(openSeteukScreen, [NEIS_PAGE_TIMEOUTS, how === 'seteuk' ? 'secondary' : 'elementary']))
+      : pickNeisFrameResult(await run(runNeisQuery, [{ grade: q0.grade || '', cls: q0.ban || '' }, how, NEIS_PAGE_TIMEOUTS, false]));
+    if (how === 'elementary' && log) log.note?.({ 학교급: '초등' });
+    if (opened?.ok && opened.screen && log) log.note?.({ 연화면: opened.screen });
     // 과세특: 교과담임 역할이 없고 학급담임이 있으면 초등 화면(학급담임 › 성적 › 학생평가 › 학기말종합의견)으로 다시 연다
     if (screen === 'seteuk' && !opened?.ok && opened?.noRole && (opened.roles || []).some((r) => r === '학급담임')) {
       say(`${label}: 초등 학급담임 화면(학기말종합의견)으로 여는 중... (2차인증 창이 뜨면 번호를 넣어 주세요)`);
@@ -1295,18 +1353,42 @@ async function runAutoInput(screen) {
         if (!q.ok) throw new Error(`${name}: ${q.error}`);
         await mark(`${name} 조회 후`);
       }
-      // 3) 첫 학생 입력칸
-      say(`${name}: 첫 학생 입력칸 여는 중...`);
-      stage = `${name} 첫 입력칸`;
-      const fe = here(await run(openFirstEditorInPage, [screen]));
-      if (!fe?.ok) throw new Error(`${name}: ${fe?.error || '첫 학생 입력칸을 열지 못했습니다.'}`);
-      // 4) 넣기
-      say(`${name}: ${idx.length}명 넣는 중...`);
-      stage = `${name} 입력`;
-      const sum = lastSum = await injectData(guide.tabCount, {
-        forceTab: false, quiet: grouped,
-        data: grouped ? { list: idx.map((k) => list[k]), students: idx.map((k) => students[k]) } : null,
-      });
+      let sum;
+      if (AUTO_SCREENS[screen].master) {
+        // 3·4) 동아리: 학생목록에서 학생마다 골라 오른쪽 표의 특기사항에 넣는다
+        if (!students) throw new Error(`${name}: 동아리는 학생별 반·번호가 있는 데이터만 넣을 수 있습니다.`);
+        say(`${name}: ${idx.length}명 넣는 중... (학생을 하나씩 골라 넣습니다)`);
+        stage = `${name} 입력`;
+        const appendType = document.querySelector('input[name="appendType"]:checked')?.value || 'none';
+        const items = idx.map((k) => ({ ban: students[k].ban, no: students[k].no, name: students[k].name, club: students[k].club, text: list[k] }));
+        const r = here(await run(injectClubInPage, [items, { type: appendType, separator: document.getElementById('customSeparator')?.value || ', ' }]));
+        if (!r) throw new Error(`${name}: 동아리 화면을 찾지 못했습니다.`);
+        sum = lastSum = {
+          count: r.count || 0,
+          notFound: [...(r.notFound || []), ...(r.noClub || []).map((x) => `${x}(동아리 없음)`), ...(r.multi || []).map((x) => `${x}(동아리 여럿)`), ...(r.failed || []).map((x) => `${x}(입력칸 못 엶)`)],
+          mismatch: r.mismatch || [],
+        };
+        if (log) log.note?.({ 동아리입력: { 넣음: r.count, 표에없음: r.notFound?.length || 0, 이름다름: r.mismatch?.length || 0, 동아리없음: r.noClub?.length || 0, 동아리여럿: r.multi?.length || 0, 입력칸못엶: r.failed?.length || 0, 다시확인: r.verified } });
+        lastDialog = r.dialog || lastDialog;
+        if (!r.ok) throw new Error(`${name}: ${r.error}${r.dialog ? `\n[나이스 창] ${r.dialog}` : ''}`);
+        if (!grouped) {
+          const skipped = sum.notFound.length + sum.mismatch.length;
+          showModal(`${label}: ${sum.count}명 넣음.${skipped ? `\n건너뜀 ${skipped}명: ${[...sum.notFound, ...sum.mismatch.map((x) => `${x}(이름 다름)`)].join(', ')}` : ''}\n확인 후 나이스에서 [저장]을 눌러 주세요.`);
+        }
+      } else {
+        // 3) 첫 학생 입력칸
+        say(`${name}: 첫 학생 입력칸 여는 중...`);
+        stage = `${name} 첫 입력칸`;
+        const fe = here(await run(openFirstEditorInPage, [screen]));
+        if (!fe?.ok) throw new Error(`${name}: ${fe?.error || '첫 학생 입력칸을 열지 못했습니다.'}`);
+        // 4) 넣기
+        say(`${name}: ${idx.length}명 넣는 중...`);
+        stage = `${name} 입력`;
+        sum = lastSum = await injectData(guide.tabCount, {
+          forceTab: false, quiet: grouped,
+          data: grouped ? { list: idx.map((k) => list[k]), students: idx.map((k) => students[k]) } : null,
+        });
+      }
       await mark(`${name} 입력 후`);
       if (!grouped) { say(sum?.count ? `${label}: ${sum.count}건 넣음. 확인 후 나이스에서 [저장]을 눌러 주세요.` : ''); break; }
       const row = { 묶음: groupLabel(g, gi), 넣음: sum?.count || 0, 못찾음: sum?.notFound || [], 이름다름: sum?.mismatch || [], 저장: '' };
@@ -1398,9 +1480,10 @@ function summarize(report) {
 const btnExecute = document.getElementById('btnExecute');
 if (btnExecute) {
   btnExecute.addEventListener('click', () => {
-    chrome.storage.local.get(['savedCategory'], (res) => {
+    chrome.storage.local.get(['savedCategory', 'savedStudents'], (res) => {
       const guide = getSourceGuide(res.savedCategory || '');
       const forcedTabCount = getForcedTabCount();
+      dataHasStudents = Array.isArray(res.savedStudents) && res.savedStudents.some(Boolean);
       applySourceGuide(res.savedCategory || '');
       const auto = autoScreenOf(res.savedCategory || '');
       // 탭 수 강제 설정을 켰으면 예전 방식 (사람이 커서를 둔 칸부터)

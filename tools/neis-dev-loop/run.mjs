@@ -1,6 +1,7 @@
 // 사이드패널 [자동 입력]을 예시 데이터로 한 번 돌리고 목표 달성 여부를 판정한다 (루프의 한 바퀴)
 //   node tools/neis-dev-loop/run.mjs            코드 수정 반영(확장 새로 불러오기) 후 행특 예시로 실행
 //   node tools/neis-dev-loop/run.mjs --seteuk   과세특 예시로 실행
+//   node tools/neis-dev-loop/run.mjs --kind=creative|career|club|subject   창체 자율·진로·동아리, 교과학습발달(초등) 예시로 실행
 //   node tools/neis-dev-loop/run.mjs --no-reload 확장을 새로 불러오지 않고 실행
 //   node tools/neis-dev-loop/run.mjs --discard   예시 문구 버리기(다시 조회)만
 //
@@ -65,6 +66,46 @@ function studentNames() {
   });
   document.querySelectorAll('[data-key="성명"]').forEach((c) => out.add((c.textContent || '').trim()));
   return [...out].filter((n) => n.length >= 2);
+}
+
+// 동아리(담임용) 검증: 왼쪽 학생목록에서 학생을 하나씩 골라 오른쪽 표의 [예시 N번] 이 그 학생 번호인지 센다 (숫자만)
+async function verifyClub() {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const visible = (e) => !!e && e.getClientRects().length > 0;
+  const plain = (e) => (e?.textContent || '').replace(/\s+/g, '');
+  const panel = [...document.querySelectorAll('[role=tabpanel]')].find((p) => visible(p) && !p.closest('[role=dialog]') && p.querySelector('[role=grid]'));
+  if (!panel) return { ok: false };
+  const grids = [...panel.querySelectorAll('[role=grid]')].filter(visible);
+  const col = (g, n) => [...g.querySelectorAll('[role=columnheader]')].find((h) => plain(h) === n)?.getAttribute('data-cellindex');
+  const master = grids.find((g) => col(g, '번호') != null && col(g, '특기사항') == null);
+  const detail = grids.find((g) => col(g, '특기사항') != null);
+  if (!master || !detail) return { ok: false };
+  const rows = (g) => [...g.querySelectorAll('[role=row][aria-rowindex]')].filter((r) => r.querySelector('[role=gridcell]') && !r.querySelector('[role=columnheader]'));
+  const bar = [...master.querySelectorAll('.cl-scrollbar')].find((e) => e.clientHeight > 0 && e.scrollHeight > e.clientHeight + 1);
+  if (bar) { bar.scrollTop = 0; await wait(200); }
+  let right = 0, wrong = 0, multi = 0;
+  const done = new Set();
+  for (let pass = 0; pass < 40; pass++) {
+    for (const r of rows(master)) {
+      const no = Number(plain(r.querySelector(`[role=gridcell][data-cellindex="${col(master, '번호')}"]`)));
+      if (!no || done.has(no)) continue;
+      done.add(no);
+      r.querySelector('[role=gridcell]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await wait(700);
+      const tags = rows(detail).map((d) => {
+        const c = d.querySelector(`[role=gridcell][data-cellindex="${col(detail, '특기사항')}"]`);
+        const t = (c?.querySelector('textarea')?.value) || c?.textContent || '';
+        const m = /\[예시 (\d+)번\]/.exec(t);
+        return m ? Number(m[1]) : null;
+      }).filter((x) => x != null);
+      if (tags.length > 1) multi++;
+      tags.forEach((t) => (t === no ? right++ : wrong++));
+    }
+    if (!bar || bar.scrollTop + bar.clientHeight >= bar.scrollHeight - 1) break;
+    bar.scrollTop += Math.floor(bar.clientHeight * 0.7);
+    await wait(200);
+  }
+  return { ok: true, rows: done.size, right, wrong, multi };
 }
 
 // 입력 결과 검증: neis-pages.js 의 verifySampleTextsInPage (행마다 [예시 반/번호] 가 그 행의 반/번호와 같은지, 숫자만)
@@ -133,12 +174,13 @@ try {
   const panel = await openSidePanel(ext.id, neis);
   panelConn = await connect(panel.webSocketDebuggerUrl);
   await sleep(800);
-  const kind = args.has('--seteuk') ? 'seteuk' : 'behavior';
-  const sampleBtn = kind === 'seteuk' ? 'btnDevSampleSeteuk' : 'btnDevSampleBehavior';
+  const kindArg = [...args].find((a) => a.startsWith('--kind='))?.slice(7);
+  const kind = kindArg || (args.has('--seteuk') ? 'seteuk' : 'behavior');
+  const sampleBtn = { seteuk: 'btnDevSampleSeteuk', behavior: 'btnDevSampleBehavior' }[kind] || `btnDevSample-${kind}`;
   const hasBtn = await panelConn.ev(`!!document.getElementById('${sampleBtn}') && !document.getElementById('devTools').hidden`);
   if (!hasBtn) { result.사유.push('사이드패널에 개발용 예시 버튼이 없음 (압축해제 설치인지, dev-tools.js 가 실행 중 오류로 멈췄는지 확인)'); throw null; }
 
-  log(`${kind === 'seteuk' ? '과세특' : '행발'} 예시 받기 → 자동 입력`);
+  log(`${kind} 예시 받기 → 자동 입력`);
   await panelConn.ev(`document.getElementById('${sampleBtn}').click()`);
   await sleep(800);
   result.받기 = safeStatus(await panelConn.ev(`document.getElementById('devSampleStatus').textContent`)).split(' / ')[0];
@@ -163,7 +205,8 @@ try {
   if (!popup) result.사유.push('6분 안에 끝나지 않음');
   else if (/멈췄습니다/.test(popup)) result.사유.push(`자동 입력 멈춤: ${result.완료팝업}`);
   else {
-    const v = await neisConn.ev(`(${pageFnSource('neis-pages.js', 'verifySampleTextsInPage')})()`);
+    const v = kind === 'club' ? await neisConn.call(verifyClub)
+      : await neisConn.ev(`(${pageFnSource('neis-pages.js', 'verifySampleTextsInPage')})()`);
     result.검증 = v;
     if (!v?.ok) result.사유.push('검증할 표를 찾지 못함');
     else {

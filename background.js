@@ -65,6 +65,8 @@ function acceptPayload(msg, sendResponse) {
       no: digits(s.no),
       name: typeof s.name === "string" ? s.name.trim() : "",
       text: String(s.text ?? "").trim(),
+      // 창체 동아리: 한 학생에게 동아리 행이 여럿이면 이 부서명 행에 넣는다 (선택)
+      ...(typeof s.club === "string" && s.club.trim() ? { club: s.club.trim() } : {}),
     }))
     .filter((s) => s.text.length > 0);
   // 나이스 조회조건: 아는 칸만 문자열로 남긴다
@@ -118,17 +120,23 @@ function acceptPayload(msg, sendResponse) {
   let query = groups ? (groups.length === 1 ? groups[0].query : null) : normQuery(msg.query);
 
   // 2-1) 카테고리/과목 — 미리보기 제목, 메뉴 위치, 자동 탭 수에 사용.
-  const category = typeof msg.category === "string" ? msg.category.trim() : "";
+  let category = typeof msg.category === "string" ? msg.category.trim() : "";
   let subject =
     typeof msg.subject === "string" ? msg.subject.trim() :
       typeof msg.subjectName === "string" ? msg.subjectName.trim() : "";
   if (!subject && groups?.length === 1) subject = groups[0].subject || groups[0].query?.subject || "";
+  // 창체는 화면이 셋(자율·동아리·진로)이다. issamGPT 초등 AI평어는 category 'creative' + subject '동아리활동'/'진로활동'/'자율활동' 으로
+  // 보내므로 (nas develop 2026-12-02) subject 로 갈래를 정한다. category 가 이미 club/career 면 그대로 둔다.
+  if (/^(creative|창체|창의적체험활동)$/i.test(category.replace(/\s+/g, ""))) {
+    if (/동아리/.test(subject)) category = "club";
+    else if (/진로/.test(subject)) category = "career";
+  }
 
   // 3) 저장 (sidepanel.js 의 injectData / 미리보기가 읽는 키와 동일)
   //    savedStudents[i] 는 savedArray[i] 의 학생 정보(반·번호·이름). 예전 형식이면 null 로 지운다.
   chrome.storage.local.set({
     savedArray: rows, savedCategory: category, savedSubject: subject,
-    savedStudents: students ? students.map(({ ban, no, name, g }) => (g === undefined ? { ban, no, name } : { ban, no, name, g })) : null,
+    savedStudents: students ? students.map(({ ban, no, name, g, club }) => ({ ban, no, name, ...(g === undefined ? {} : { g }), ...(club ? { club } : {}) })) : null,
     savedQuery: query,
     // 묶음별 조회조건 (savedStudents[i].g 가 묶음 번호). 묶음 형식이 아니면 null
     savedGroups: groups ? groups.map((g) => ({ query: g.query, subject: g.subject, count: g.students.length })) : null,

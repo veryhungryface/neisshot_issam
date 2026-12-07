@@ -18,7 +18,13 @@ function pickNeisFrameResult(results) {
 }
 
 // 페이지 안에서 실행되는 함수 (chrome.scripting 으로 모든 프레임에 주입되므로 바깥 변수를 쓰지 않는다)
-async function runNeisQuery(conds, screenName, T, capture) {
+//  screen: 화면 이름(행특처럼 메가메뉴 폴더와 화면 이름이 같을 때) 또는
+//    { folder: 메가메뉴 폴더, leaves: [왼쪽 메뉴 화면 이름 후보 (앞의 것 먼저)], noEditor: 표에 바로 입력칸이 없는 화면 }
+//    예) 창체 자율: { folder: '창의적체험활동', leaves: ['자율·자치활동(자율활동)관리', '자율활동관리'] }
+async function runNeisQuery(conds, screen, T, capture) {
+  const folderName = typeof screen === 'string' ? screen : screen.folder;
+  const leafNames = typeof screen === 'string' ? [screen] : screen.leaves;
+  let screenName = leafNames[0];
   let step = '시작';
   let stepNo = 0;
   const t0 = Date.now();
@@ -123,7 +129,7 @@ async function runNeisQuery(conds, screenName, T, capture) {
       ...roles.filter((li) => named(li, '학급담임')),
     ];
     const megaFolder = () => [...document.querySelectorAll('.cl-navigationbar-menu a[role=link], .cl-navigationbar-accessiblemegamenu a[role=link]')]
-      .find((a) => visible(a) && named(a, screenName));
+      .find((a) => visible(a) && named(a, folderName));
     let folder = null;
     for (const li of candidates) {
       const link = li.querySelector('a') || li;
@@ -133,14 +139,25 @@ async function runNeisQuery(conds, screenName, T, capture) {
       if (folder) break;
     }
     if (!folder) {
-      throw new Error(`'${screenName}' 메뉴가 있는 담임 역할을 찾지 못했습니다 (있는 역할: ${roles.map(roleLabel).join(', ')})`);
+      throw new Error(`'${folderName}' 메뉴가 있는 담임 역할을 찾지 못했습니다 (있는 역할: ${roles.map(roleLabel).join(', ')})`);
     }
     folder.click();
 
     // 3) 왼쪽 화면 메뉴의 화면 (이미 열려 있으면 그 탭으로 전환됨)
     at(3, '왼쪽 화면 메뉴');
-    const leaf = await waitFor(() => [...document.querySelectorAll('.rolemenu a.cl-leaf, a.cl-sidenavigation-item.cl-leaf')]
-      .find((a) => visible(a) && named(a, screenName)), '왼쪽 화면 메뉴');
+    //    화면 이름은 학교급·교육과정에 따라 다를 수 있어 후보를 앞에서부터 찾는다
+    //    (예: 자율·자치활동(자율활동)관리 / 자율활동관리). 못 찾으면 그 폴더에 보이는 화면 이름을 오류에 남긴다.
+    const sideLeaves = () => [...document.querySelectorAll('.rolemenu a.cl-leaf, a.cl-sidenavigation-item.cl-leaf')].filter(visible);
+    const leaf = await waitFor(() => {
+      for (const n of leafNames) {
+        const a = sideLeaves().find((x) => named(x, n));
+        if (a) { screenName = n; return a; }
+      }
+      return null;
+    }, '왼쪽 화면 메뉴').catch(() => {
+      const have = [...new Set(sideLeaves().map((a) => text(a).replace(/\s*\d단계.*$/, '')))].slice(0, 20);
+      throw new Error(`시간 초과: 왼쪽 화면 메뉴 (찾는 화면: ${leafNames.join(' / ')} 없음${have.length ? `, 보이는 메뉴: ${have.join(', ')}` : ''})`);
+    });
     await snap('왼쪽 메뉴');
     leaf.click();
 
@@ -204,14 +221,17 @@ async function runNeisQuery(conds, screenName, T, capture) {
     const comboValue = (name) => { const b = comboIn(livePanel(), name); return b ? condValue(b) : ''; };
     const isEmpty = (v) => !v || /없음|선택/.test(v);
     // 초기화가 늦게 와서 골라 둔 조건이 비면 [조회]를 다시 누르기 전에 또 고른다
+    //    학년 칸 이름은 화면마다 다르다: 행특·초등 '학년', 중고등 창체 '계열/학년/학과' (2026-10-11 정식 나이스 수집)
+    const gradeName = () => ['학년', '계열/학년/학과'].find((n) => comboIn(livePanel(), n)) || null;
     const fillConds = async () => {
-      for (const [name, value] of [['학년', conds.grade], ['반', conds.cls]]) {
+      const gName = await waitFor(gradeName, '학년 조회조건');
+      for (const [name, value] of [[gName, conds.grade], ['반', conds.cls]]) {
         await waitFor(() => comboIn(livePanel(), name), `${name} 조회조건`);
         if (isEmpty(comboValue(name))) await pickCombo(livePanel(), name, value);
       }
     };
     await fillConds();
-    const used = { grade: comboValue('학년'), cls: comboValue('반') };
+    const used = { grade: comboValue(gradeName() || '학년'), cls: comboValue('반') };
 
     //    이미 조회된 표가 있으면 조회 직후에 읽으면 이전 명단이 잡힌다.
     //    조회 전 행에 표시를 해 두고, 행이 새로 그려지거나 '처리중' 가림막이 떴다 사라질 때까지 기다린다.
@@ -293,21 +313,24 @@ async function runNeisQuery(conds, screenName, T, capture) {
     // 6) 첫 번째 입력 가능한 학생 칸 강조 (일괄 입력 실행이 이 칸부터 시작)
     //    사이드패널이 키보드 포커스를 쥐고 있어 커서가 그려지지 않으므로 테두리로 강조한다.
     //    입력이 들어오면(input 이벤트) 강조를 지운다.
+    //    입력칸은 칸을 눌러야 생기는 표도 있어(4세대 나이스), 없으면 강조만 건너뛴다.
+    //    자동 입력은 이 뒤에 openFirstEditorInPage 가 본문 열을 찾아 입력칸을 직접 연다.
     at(8, '첫 입력칸');
     const allRows = dataRows();
-    const startIdx = allRows.findIndex(editorOf);
-    if (startIdx < 0) throw new Error('입력할 수 있는 칸이 있는 학생 행이 없습니다');
+    const startIdx = Math.max(0, allRows.findIndex(editorOf));
     const rows = allRows.slice(startIdx);
-    const firstInput = editorOf(rows[0]);
-    firstInput.scrollIntoView({ block: 'center' });
-    firstInput.click();
-    firstInput.focus();
-    firstInput.style.outline = '3px solid #E66914';
-    firstInput.style.outlineOffset = '-3px';
-    firstInput.addEventListener('input', () => {
-      firstInput.style.outline = '';
-      firstInput.style.outlineOffset = '';
-    }, { once: true });
+    const firstInput = !screen.noEditor && rows[0] && editorOf(rows[0]);
+    if (firstInput) {
+      firstInput.scrollIntoView({ block: 'center' });
+      firstInput.click();
+      firstInput.focus();
+      firstInput.style.outline = '3px solid #E66914';
+      firstInput.style.outlineOffset = '-3px';
+      firstInput.addEventListener('input', () => {
+        firstInput.style.outline = '';
+        firstInput.style.outlineOffset = '';
+      }, { once: true });
+    }
 
     // 7) 학생 이름: 칸 이름 "N행 성명 홍길동" / "N행 마지막 행 성명 홍길동"
     //    입력칸이 없는 행도 자리를 지켜야 뒤 학생 문구가 밀리지 않는다 (입력 단계에서 그 행은 건너뜀)
@@ -318,7 +341,7 @@ async function runNeisQuery(conds, screenName, T, capture) {
     });
     const readonlyRows = rows.filter((r) => !editorOf(r)).length;
     at(9, '완료');
-    return { ok: true, stepNo: 9, step: '완료', names, readonlyRows, timeline, ...used };
+    return { ok: true, stepNo: 9, step: '완료', screen: screenName, names, readonlyRows, timeline, ...used };
   } catch (e) {
     return { ok: false, stepNo, step, error: e.message, dialogText, timeline };
   }
@@ -573,9 +596,14 @@ async function openFirstEditorInPage(category) {
   for (let i = 0; i < 50 && !hasRows(grid); i++) { await wait(200); grid = findGrid(); }
   if (!grid) return { here: true, ok: false, error: '반/번호(번호) 열이 있는 학생 표를 찾지 못했습니다. 조회가 되었는지 확인해 주세요.' };
   if (!hasRows(grid)) return { here: true, ok: false, error: '표에 학생이 없습니다. 조회조건을 확인하고 [조회]가 되었는지 봐 주세요.' };
-  const want = { seteuk: ['세부능력및특기사항', '학기말종합의견'], behavior: ['행동특성및종합의견'] }[category] || [];
+  //  창체(자율·진로)는 '학생부 이수시간'·'희망분야' 입력칸도 있어 이름으로 '특기사항' 열만 고른다 (글상자 열로 짐작하지 않음)
+  const want = { seteuk: ['세부능력및특기사항', '학기말종합의견'], subject: ['학기말종합의견'], behavior: ['행동특성및종합의견'],
+    creative: ['특기사항'], career: ['특기사항'] }[category] || [];
   const rows = () => [...grid.querySelectorAll('[role=row][aria-rowindex]')].filter((r) => r.querySelector('[role=gridcell]') && !r.querySelector('[role=columnheader]'));
   let textCol = heads(grid).find((h) => want.includes(plain(h)))?.getAttribute('data-cellindex');
+  if (textCol == null && ['creative', 'career'].includes(category)) {
+    return { here: true, ok: false, error: `'특기사항' 열을 찾지 못했습니다 (열: ${heads(grid).map(plain).filter(Boolean).join(', ')}). 이수시간 칸에 잘못 넣지 않도록 멈춥니다.` };
+  }
   if (textCol == null) {
     // 이름으로 못 찾으면 글상자(textarea 또는 4세대 표의 cl-textarea)가 든 열
     const c = rows()[0] && [...rows()[0].querySelectorAll('[role=gridcell]')].find((x) => x.querySelector('textarea, .cl-textarea'));
@@ -627,6 +655,169 @@ async function openFirstEditorInPage(category) {
     tried.push(ri);
   }
   return { here: true, ok: false, error: `첫 학생 입력칸을 열지 못했습니다 (시도한 행 ${tried.join(', ') || '없음'}). 첫 학생 칸을 직접 클릭한 뒤 다시 실행해 주세요.` };
+}
+
+// 창체 동아리 (학급담임 › 창의적체험활동 › 동아리활동관리(담임용)) 에 넣는다 (페이지 안에서 실행).
+//   이 화면은 표가 둘이다 (2026-10-11 정식 나이스 수집): 왼쪽 '학생목록'(번호·성명·학적변동)에서 학생을 고르면
+//   오른쪽 '학생부자료기록 목록'(동아리 부서구분·부서명·이수시간·특기사항·글자수)에 그 학생의 동아리 행이 나온다.
+//   · 학생마다: 학생목록에서 번호로 행을 찾아 누름 → 오른쪽 표가 바뀌기를 기다림 → 동아리 행의 '특기사항' 칸을 열어 넣음
+//   · 이름을 받았으면 성명과 비교해 다르면 넣지 않는다. 동아리 행이 없거나, 여럿인데 어느 것인지 모르면 건너뛴다
+//     (학생 데이터에 club(부서명)을 주면 그 부서명 행에 넣는다)
+//   · 학생을 바꿀 때 나이스가 창을 띄우면 (예: 저장하지 않은 내용) 누르지 않고 멈춘다
+//   · 끝나면 첫 학생을 다시 골라 넣은 내용이 남아 있는지 본다 (학생을 바꾸면 사라지는 화면이면 멈추고 알린다)
+//   items: [{ ban, no, name, club, text }], appendCfg: { type: 'none'|'newline'|'custom', separator }
+async function injectClubInPage(items, appendCfg) {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const visible = (e) => !!e && e.getClientRects().length > 0;
+  const plain = (e) => (e?.textContent || '').replace(/\s+/g, '');
+  const tab = [...document.querySelectorAll('[role=tab]')].find((t) => visible(t) && (t.getAttribute('aria-selected') === 'true' || /^선택됨,/.test(t.getAttribute('aria-label') || '')));
+  const panel = (tab && [...document.querySelectorAll('[role=tabpanel]')].find((p) => p.getAttribute('aria-labelledby') === tab.id && visible(p)))
+    || [...document.querySelectorAll('[role=tabpanel]')].find((p) => visible(p) && !p.closest('[role=dialog]'));
+  if (!panel) return { here: false };
+  const heads = (g) => [...g.querySelectorAll('[role=columnheader]')];
+  const colOf = (g, names) => heads(g).find((h) => names.includes(plain(h)))?.getAttribute('data-cellindex') ?? null;
+  const grids = () => [...panel.querySelectorAll('[role=grid]')].filter((g) => visible(g) && !/엑셀/.test(g.getAttribute('aria-label') || ''));
+  const masterGrid = () => grids().find((g) => colOf(g, ['번호', '반/번호']) != null && colOf(g, ['특기사항']) == null);
+  const detailGrid = () => grids().find((g) => colOf(g, ['특기사항']) != null);
+  const rowsOf = (g) => (g ? [...g.querySelectorAll('[role=row][aria-rowindex]')].filter((r) => r.querySelector('[role=gridcell]') && !r.querySelector('[role=columnheader]')) : []);
+  const cellAt = (r, ci) => (ci == null ? null : r.querySelector(`[role=gridcell][data-cellindex="${ci}"]`));
+  const loadmask = () => [...document.querySelectorAll('.cl-loadmask')].some(visible);
+  const msgDialog = () => [...document.querySelectorAll('[role=dialog]')].find((d) => visible(d) && !/인증/.test(d.getAttribute('aria-label') || ''));
+  const num = (v) => { const m = String(v ?? '').match(/\d+/g); return m ? Number(m[m.length - 1]) : null; };
+  const press = (c, detail = 1) => {
+    const b = c.getBoundingClientRect();
+    const x = b.left + b.width / 2, y = b.top + Math.min(b.height / 2, 12);
+    const hit = document.elementFromPoint(x, y);
+    const t = hit && c.contains(hit) ? hit : (c.querySelector('.cl-text') || c);
+    const base = { bubbles: true, cancelable: true, composed: true, view: window, clientX: x, clientY: y, button: 0, detail };
+    const ptr = { ...base, pointerId: 1, pointerType: 'mouse', isPrimary: true };
+    t.dispatchEvent(new PointerEvent('pointerdown', { ...ptr, buttons: 1 }));
+    t.dispatchEvent(new MouseEvent('mousedown', { ...base, buttons: 1 }));
+    t.dispatchEvent(new PointerEvent('pointerup', { ...ptr, buttons: 0 }));
+    t.dispatchEvent(new MouseEvent('mouseup', { ...base, buttons: 0 }));
+    t.dispatchEvent(new MouseEvent('click', { ...base, buttons: 0 }));
+    if (detail === 2) t.dispatchEvent(new MouseEvent('dblclick', { ...base, buttons: 0 }));
+  };
+  const editable = (e) => !!e && ((e.tagName === 'TEXTAREA' || e.tagName === 'INPUT') ? !e.disabled && !e.readOnly : e.isContentEditable);
+  const edIn = (c) => {
+    if (!c) return null;
+    const own = [...c.querySelectorAll('textarea, input, [contenteditable=true]')].find(editable);
+    if (own) return own;
+    const a = document.activeElement;
+    if (!editable(a) || a.closest('[role=row]') && a.closest('[role=row]') !== c.closest('[role=row]')) return null;
+    const x = a.getBoundingClientRect(), b = c.getBoundingClientRect();
+    return x.left < b.right && x.right > b.left && x.top < b.bottom && x.bottom > b.top ? a : null;
+  };
+  const sigOf = (g) => rowsOf(g).map((r) => plain(r)).join('|');
+
+  const m0 = masterGrid();
+  if (!m0) return { here: true, ok: false, error: "왼쪽 '학생목록' 표(번호 열)를 찾지 못했습니다. 조회가 되었는지 확인해 주세요." };
+  if (!detailGrid()) return { here: true, ok: false, error: "오른쪽 '학생부자료기록 목록' 표(특기사항 열)를 찾지 못했습니다." };
+  const noCol = colOf(m0, ['번호', '반/번호']);
+  const nameCol = colOf(m0, ['성명']);
+
+  // 학생목록에서 번호 행 찾기 (보이는 행만 그리는 표면 맨 위부터 내려 가며 찾는다)
+  const findStudentRow = async (no) => {
+    const look = () => rowsOf(masterGrid()).find((r) => num(cellAt(r, noCol)?.textContent) === no) || null;
+    let r = look();
+    if (r) return r;
+    const bar = [...(masterGrid()?.querySelectorAll('.cl-scrollbar') || [])].find((e) => e.clientHeight > 0 && e.scrollHeight > e.clientHeight + 1);
+    if (!bar) return null;
+    bar.scrollTop = 0; await wait(250);
+    for (let i = 0; i < 60; i++) {
+      if ((r = look())) return r;
+      if (bar.scrollTop + bar.clientHeight >= bar.scrollHeight - 1) break;
+      bar.scrollTop += Math.max(20, Math.floor(bar.clientHeight * 0.7));
+      await wait(250);
+    }
+    return look();
+  };
+  // 학생을 고르고 오른쪽 표가 그 학생 것으로 바뀔 때까지 기다린다
+  //  (처리중 가림막이 떴다 사라지거나, 표 내용이 바뀌거나, 1.5초 동안 아무 변화가 없으면 끝)
+  const selectStudent = async (row) => {
+    const before = sigOf(detailGrid());
+    let maskSeen = false;
+    press(cellAt(row, nameCol) || cellAt(row, noCol) || row);
+    const start = Date.now();
+    let lastSig = before, quietFrom = Date.now();
+    while (Date.now() - start < 15000) {
+      await wait(120);
+      const d = msgDialog();
+      if (d) return { dialog: (d.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 120) };
+      if (loadmask()) { maskSeen = true; quietFrom = Date.now(); continue; }
+      const sig = sigOf(detailGrid());
+      if (sig !== lastSig) { lastSig = sig; quietFrom = Date.now(); }
+      if ((maskSeen || sig !== before) && Date.now() - quietFrom >= 300) return { ok: true };
+      if (Date.now() - quietFrom >= 1500) return { ok: true };
+    }
+    return { error: '학생을 골랐는데 오른쪽 표가 준비되지 않았습니다 (시간 초과).' };
+  };
+  const textCol = () => colOf(detailGrid(), ['특기사항']);
+  const clubCol = () => colOf(detailGrid(), ['부서명']);
+  const detailRows = () => rowsOf(detailGrid());
+  const cellText = (c) => { const ed = c && [...c.querySelectorAll('textarea, input')].find((e) => e.value != null); return ed ? ed.value : (c?.textContent || ''); };
+
+  const out = { here: true, ok: true, count: 0, notFound: [], mismatch: [], noClub: [], multi: [], failed: [], written: [] };
+  const label = (it) => `${it.ban ? `${it.ban}반 ` : ''}${it.no}번`;
+  for (const it of items) {
+    const no = num(it.no);
+    const row = await findStudentRow(no);
+    if (!row) { out.notFound.push(label(it)); continue; }
+    if (it.name && nameCol != null && plain(cellAt(row, nameCol)) !== String(it.name).replace(/\s+/g, '')) { out.mismatch.push(label(it)); continue; }
+    const sel = await selectStudent(row);
+    if (sel.dialog) return { ...out, ok: false, error: `${label(it)}을(를) 고르자 나이스 창이 떴습니다. 직접 확인해 주세요.`, dialog: sel.dialog };
+    if (sel.error) return { ...out, ok: false, error: `${label(it)}: ${sel.error}` };
+    // 동아리 행: 특기사항 칸이 있는 행. 여럿이면 받은 부서명으로 고른다
+    let cand = detailRows().filter((r) => cellAt(r, textCol()));
+    if (cand.length > 1 && it.club) {
+      const want = String(it.club).replace(/\s+/g, '');
+      cand = cand.filter((r) => plain(cellAt(r, clubCol())).includes(want));
+    }
+    if (!cand.length) { out.noClub.push(label(it)); continue; }
+    if (cand.length > 1) { out.multi.push(label(it)); continue; }
+    const ri = cand[0].getAttribute('aria-rowindex');
+    const cell = () => detailRows().find((r) => r.getAttribute('aria-rowindex') === ri) && cellAt(detailRows().find((r) => r.getAttribute('aria-rowindex') === ri), textCol());
+    let ed = edIn(cell());
+    for (const detail of [1, 1, 2]) {
+      if (ed || !cell()) break;
+      press(cell(), detail);
+      for (let w = 0; w < 6 && !ed; w++) { await wait(100); ed = edIn(cell()); }
+    }
+    if (!ed) { out.failed.push(label(it)); continue; }
+    ed.focus();
+    await wait(30);
+    const old = (ed.value ?? ed.textContent ?? '').trim();
+    let v = it.text;
+    if (old && appendCfg?.type === 'newline') v = `${old}\n${it.text}`;
+    else if (old && appendCfg?.type === 'custom') v = `${old}${appendCfg.separator ?? ', '}${it.text}`;
+    if (ed.tagName === 'TEXTAREA' || ed.tagName === 'INPUT') {
+      const setter = Object.getOwnPropertyDescriptor(ed.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value')?.set;
+      if (setter) setter.call(ed, v); else ed.value = v;
+    } else ed.textContent = v;
+    ed.dispatchEvent(new Event('input', { bubbles: true }));
+    ed.dispatchEvent(new Event('change', { bubbles: true }));
+    await wait(60);
+    ed.dispatchEvent(new FocusEvent('blur', { bubbles: true }));
+    ed.blur?.();
+    await wait(150);
+    out.count++;
+    out.written.push({ no, ri, head: v.replace(/\s+/g, '').slice(0, 12), label: label(it) });
+  }
+  // 첫 학생을 다시 골라 넣은 내용이 남아 있는지 확인
+  const first = out.written[0];
+  if (first && out.written.length > 1) {
+    const row = await findStudentRow(first.no);
+    const sel = row ? await selectStudent(row) : { error: '첫 학생 행을 다시 찾지 못했습니다.' };
+    if (sel.dialog) return { ...out, ok: false, error: '넣은 뒤 첫 학생을 다시 고르자 나이스 창이 떴습니다. 직접 확인해 주세요.', dialog: sel.dialog };
+    const r = detailRows().find((x) => x.getAttribute('aria-rowindex') === first.ri);
+    const kept = r && cellText(cellAt(r, textCol())).replace(/\s+/g, '').includes(first.head);
+    out.verified = !!kept;
+    if (!kept) {
+      return { ...out, ok: false, error: `학생을 바꾸면 넣은 내용이 사라지는 것 같습니다 (${first.label} 다시 확인: 내용 없음).\n이 화면은 학생마다 [저장]이 필요할 수 있습니다. 나이스 화면을 확인해 주세요.` };
+    }
+  }
+  delete out.written;
+  return out;
 }
 
 // 지금 화면의 [저장]을 누르고 나이스 창을 처리한다 (묶음 자동 입력에서 묶음마다 부른다).
