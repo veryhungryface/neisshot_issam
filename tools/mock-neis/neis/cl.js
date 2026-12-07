@@ -8,6 +8,8 @@ const CL = (() => {
   let seq = Math.floor(Math.random() * 46000) + 1300;
   const uid = () => 'uuid-' + (seq++).toString(36);
   const ndid = () => (seq++).toString(36);
+  // 개발 시험용 표 동작 바꾸기: ?quirk=nextrow (README 참고)
+  const QUIRK_NEXTROW = new URLSearchParams(location.search).get('quirk') === 'nextrow';
 
   function el(tag, attrs = {}, ...kids) {
     const e = document.createElement(tag);
@@ -425,6 +427,7 @@ const CL = (() => {
                 ? el('textarea', { class: 'cl-text cl-grid-textarea', 'aria-label': `${pre} ${aname(c)}`, spellcheck: 'false' })
                 : el('input', { class: 'cl-text cl-grid-input', type: 'text', 'aria-label': `${pre} ${aname(c)}`, autocomplete: 'off' });
               box.value = String(valueOf(ri, k) ?? '');
+              if (QUIRK_NEXTROW) Object.assign(box.style, { position: 'relative', zIndex: 2, height: `${ROW_H + 8}px` });
               box.addEventListener('input', () => {
                 const e = edits.get(ri) || {}; e[k] = box.value; edits.set(ri, e);
                 onEdit && onEdit(ri, k, box.value);
@@ -449,9 +452,19 @@ const CL = (() => {
             // 정식 나이스처럼: click 만으로는 표에 포커스만 가고, 누르기(mousedown)가 있어야 입력칸이 열린다 (2026-11-24 시험)
             const bind = (node) => {
               node.addEventListener('click', () => { if (!inner.querySelector('textarea, input')) g.focus(); });
+              node.__open = () => open();
               node.addEventListener('mousedown', (ev) => {
                 if (ev.target.closest('textarea, input')) return;
                 ev.preventDefault();
+                // ?quirk=nextrow (가설, 2026-11-26 초등 학기말종합의견에서 2번을 빼고 넣었더니 2번 칸에 3번 문장이 들어감):
+                //  다른 행이 편집 중일 때 떨어진 행을 누르면, 편집하던 행 바로 다음 행에 입력칸이 열린다.
+                //  입력칸은 행보다 조금 커서 아래 행 칸에 걸친다.
+                const a = document.activeElement, ar = a?.closest?.('[role="row"]');
+                if (QUIRK_NEXTROW && a?.matches?.('textarea, input') && ar && view.contains(ar) && ar !== tr) {
+                  const nextNo = Number(ar.getAttribute('aria-rowindex')) + 1;
+                  const nc = nextNo !== n + 1 && view.querySelector(`[aria-rowindex="${nextNo}"] [data-key="${CSS.escape(k)}"]`);
+                  if (nc?.__open) { a.blur(); nc.__open(); return; }
+                }
                 // 정식 나이스처럼: 아래가 가려진 행을 누르면 그 행이 보이게 표만 움직이고 입력칸은 안 열린다
                 const vb = sb.closest('[data-loc="middle"]').getBoundingClientRect(), cb = node.getBoundingClientRect();
                 if (cb.bottom > vb.bottom + 1) { sb.scrollTop += Math.ceil((cb.bottom - vb.bottom) / ROW_H) * ROW_H; return; }

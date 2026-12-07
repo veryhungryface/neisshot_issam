@@ -439,12 +439,28 @@ async function injectData(tabCount, { forceTab = false, saveNote = '⚠️ 저�
           const x = a.getBoundingClientRect(), y = b.getBoundingClientRect();
           return x.width > 0 && x.height > 0 && x.left < y.right && x.right > y.left && x.top < y.bottom && x.bottom > y.top;
         };
-        // 칸의 편집기: 칸 안에 있거나, 포커스를 가진 편집기가 그 칸 위에 떠 있으면 그것
+        // 칸의 편집기: 칸 안에 있거나, 포커스를 가진 편집기가 그 칸 위에 떠 있으면 그것.
+        //  다른 행의 편집기는 받지 않는다: 초등 학기말종합의견에서 2번을 빼고 3번 칸을 눌렀더니 2번 행에 입력칸이 열렸고,
+        //  그 입력칸이 3번 칸에 조금 걸쳐 3번 것으로 알고 넣었다 (2026-11-26 정식 나이스, 2번 칸에 3번 문장).
+        const ROW_SEL = '[role="row"], .cl-grid-row';
+        const sameRow = (x, y) => {
+          if (!x || !y) return false;
+          if (x === y) return true;
+          const a = x.getAttribute('aria-rowindex'), b = y.getAttribute('aria-rowindex');
+          return a != null && a === b && x.closest('[role="grid"], [role="treegrid"], .cl-grid') === y.closest('[role="grid"], [role="treegrid"], .cl-grid');
+        };
         const editorOver = (c) => {
           const inCell = Array.from(c.querySelectorAll(EDITOR_SELECTOR)).find(isEditableInput);
           if (inCell) return inCell;
           const a = document.activeElement;
-          return isEditableInput(a) && (c.contains(a) || overlaps(a, c)) ? a : null;
+          if (!isEditableInput(a)) return null;
+          if (c.contains(a)) return a;
+          const row = c.closest(ROW_SEL);
+          const aRow = a.closest(ROW_SEL);
+          // 행 안의 편집기면 같은 행일 때만, 표 위에 따로 뜬 편집기면 그 밑에 깔린 칸이 이 칸일 때만
+          if (aRow) return sameRow(aRow, row) && overlaps(a, c) ? a : null;
+          const under = cellUnder(a);
+          return under && (under === c || (sameRow(under.closest(ROW_SEL), row) && overlaps(a, c))) ? a : null;
         };
         // 칸을 실제 마우스처럼 누른다 (pointerdown → mousedown → pointerup → mouseup → click).
         // 4세대 나이스 표는 click 만 보내면 표에 포커스만 가고 입력칸이 안 열린다 (2026-11-24 정식 나이스 시험).
@@ -498,6 +514,7 @@ async function injectData(tabCount, { forceTab = false, saveNote = '⚠️ 저�
           let ed = editorOver(c);
           if (ed) { openStats['이미 열림'] = (openStats['이미 열림'] || 0) + 1; return ed; }
           c.scrollIntoView({ block: 'nearest' });
+          const focusedBefore = document.activeElement;
           const tries = [
             ['누르기', (x) => pressCell(x, 1)],
             ['한 번 더 누르기', (x) => pressCell(x, 1)],
@@ -519,6 +536,11 @@ async function injectData(tabCount, { forceTab = false, saveNote = '⚠️ 저�
               ed = editorOver(c);
             }
             if (ed) { openStats[how] = (openStats[how] || 0) + 1; return ed; }
+            // 누른 행이 아닌 다른 행에 입력칸이 열렸으면 센다 (넣지는 않는다)
+            const a = document.activeElement;
+            if (a !== focusedBefore && isEditableInput(a) && !c.contains(a) && a.closest(ROW_SEL) && !sameRow(a.closest(ROW_SEL), c.closest(ROW_SEL))) {
+              openStats['다른 행 열림'] = (openStats['다른 행 열림'] || 0) + 1;
+            }
             trace.push({ 때: how, ...cellState(c) });
           }
           openStats['못 염'] = (openStats['못 염'] || 0) + 1;

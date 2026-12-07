@@ -169,24 +169,55 @@ async function runNeisQuery(conds, screenName, T, capture) {
     }
     await snap('화면 열림');
 
+    //    이미 열려 있던 화면 탭을 메뉴로 다시 열면 나이스가 조금 뒤에 화면을 초기화한다.
+    //    그 사이에 조회조건을 고르거나 [조회]를 누르면 초기화에 지워져 '조회 결과' 시간 초과로 멈춘다 (2026-11-30 정식 나이스 초등 행발 로그).
+    //    화면 안이 1.5초 동안 바뀌지 않고 가림막도 없을 때까지 기다린 뒤 조회한다 (최대 15초).
+    at(5, '화면 안정 대기');
+    {
+      let last = Date.now();
+      const mo0 = new MutationObserver((ms) => {
+        const p = activePanel();
+        if (ms.some((m) => p && p.contains(m.target))) last = Date.now();
+      });
+      mo0.observe(document.body, { childList: true, subtree: true, attributes: true, characterData: true });
+      const s0 = Date.now();
+      try {
+        while (Date.now() - s0 < 15000) {
+          await wait(150);
+          if (loadmaskVisible()) { last = Date.now(); continue; }
+          if (Date.now() - last >= 1500) break;
+        }
+      } finally {
+        mo0.disconnect();
+      }
+      // 초기화로 화면이 새로 그려졌으면 새 화면을 쓴다
+      if (!panel.isConnected || !visible(panel)) panel = activePanel() || panel;
+    }
+
     // 5) 조회조건: 학년/반 → 조회
     //    정식 나이스는 담임 역할로 들어가면 학년·반이 이미 골라져 있으므로 그 값을 그대로 쓴다.
     //    비어 있을 때('-없음-' 등, 모의 나이스의 기본값)만 conds 값으로 고른다.
-    at(5, '조회조건');
-    const comboValue = (name) => { const b = comboIn(panel, name); return b ? condValue(b) : ''; };
+    at(6, '조회조건');
+    // 화면·표·[조회] 버튼은 매번 새로 찾는다: 나이스가 화면을 초기화하면 새 요소로 바뀌어, 미리 잡아 둔 요소는
+    // 문서에서 떨어져 나간다 (떨어진 버튼을 누르면 아무 일도 없고, 떨어진 표에는 학생이 끝내 안 나온다).
+    const livePanel = () => (panel.isConnected && visible(panel) ? panel : activePanel() || panel);
+    const comboValue = (name) => { const b = comboIn(livePanel(), name); return b ? condValue(b) : ''; };
     const isEmpty = (v) => !v || /없음|선택/.test(v);
-    for (const [name, value] of [['학년', conds.grade], ['반', conds.cls]]) {
-      await waitFor(() => comboIn(panel, name), `${name} 조회조건`);
-      if (isEmpty(comboValue(name))) await pickCombo(panel, name, value);
-    }
+    // 초기화가 늦게 와서 골라 둔 조건이 비면 [조회]를 다시 누르기 전에 또 고른다
+    const fillConds = async () => {
+      for (const [name, value] of [['학년', conds.grade], ['반', conds.cls]]) {
+        await waitFor(() => comboIn(livePanel(), name), `${name} 조회조건`);
+        if (isEmpty(comboValue(name))) await pickCombo(livePanel(), name, value);
+      }
+    };
+    await fillConds();
     const used = { grade: comboValue('학년'), cls: comboValue('반') };
 
     //    이미 조회된 표가 있으면 조회 직후에 읽으면 이전 명단이 잡힌다.
     //    조회 전 행에 표시를 해 두고, 행이 새로 그려지거나 '처리중' 가림막이 떴다 사라질 때까지 기다린다.
-    at(6, '조회 결과');
-    const grid = panel.querySelector('[role=grid]');
+    at(7, '조회 결과');
     // 학생 행: 칸(gridcell)이 있는 행 전부 (입력칸이 없는 학적변동 행도 포함해야 입력과 1:1로 맞는다)
-    const dataRows = () => [...(grid || panel).querySelectorAll('[role=row][aria-rowindex]')]
+    const dataRows = () => [...(livePanel().querySelector('[role=grid]') || livePanel()).querySelectorAll('[role=row][aria-rowindex]')]
       .filter((r) => r.querySelector('[role=gridcell]') && !r.querySelector('[role=columnheader]'));
     const editorOf = (r) => [...r.querySelectorAll('textarea')].find((t) => !t.disabled && !t.readOnly);
     dataRows().forEach((r) => { r.dataset.nsStale = '1'; });
@@ -197,11 +228,14 @@ async function runNeisQuery(conds, screenName, T, capture) {
     });
     mo.observe(document.body, { childList: true, subtree: true });
     try {
-      const qBtn = await waitFor(() => [...panel.querySelectorAll('[role=button], button')]
-        .find((b) => visible(b) && text(b) === '조회' && !b.closest('[role=row]')), '조회 버튼');
+      const findQ = () => [...livePanel().querySelectorAll('[role=button], button')]
+        .find((b) => visible(b) && text(b) === '조회' && !b.closest('[role=row]'));
+      await waitFor(findQ, '조회 버튼');
       // 실제 마우스처럼 누른다 (click 만으로는 반응하지 않을 때가 있음, 2026-11-24 정식 나이스).
-      // 반응이 없으면 3초 뒤 키보드, 6초 뒤 click 으로 한 번 더
+      // 반응이 없으면 3초마다 키보드 → 마우스 → click 으로 한 번 더
       const pressQ = (how) => {
+        const qBtn = findQ();
+        if (!qBtn) return;
         const r = qBtn.getBoundingClientRect();
         const x = r.left + r.width / 2, y = r.top + r.height / 2;
         const hit = document.elementFromPoint(x, y);
@@ -227,18 +261,30 @@ async function runNeisQuery(conds, screenName, T, capture) {
       pressQ('mouse');
       const qAt = Date.now();
       let qPresses = 1;
-      await waitFor(() => {
-        if (!maskSeen && !loadmaskVisible() && !dataRows().some((r) => !r.dataset.nsStale) && Date.now() - qAt > 3000 * qPresses && qPresses < 3) {
-          pressQ(qPresses === 1 ? 'key' : 'click');
-          qPresses++;
-        }
+      const end = Date.now() + T.result;
+      for (;;) {
         const d = msgDialog();
         if (d) throw dialogError(d, '나이스 창이 떴습니다. 직접 처리해 주세요');
-        if (loadmaskVisible()) return false;
-        const rows = dataRows();
-        if (!rows.length && maskSeen && ++emptyTicks > 20) throw new Error('조회된 학생이 없습니다');
-        return rows.length && (maskSeen || rows.every((r) => !r.dataset.nsStale));
-      }, '조회 결과', T.result);
+        // 가림막이 새로 붙지 않고 숨김/보임만 바뀌는 경우도 있어, 보이는 것을 직접 봐도 조회된 것으로 친다
+        if (loadmaskVisible()) {
+          maskSeen = true;
+        } else {
+          const rows = dataRows();
+          if (!rows.length && maskSeen && ++emptyTicks > 20) throw new Error('조회된 학생이 없습니다');
+          if (rows.length && (maskSeen || rows.every((r) => !r.dataset.nsStale))) break;
+          // 반응(가림막·새 행)이 없으면 3초마다 다시 누른다. 그 전에 조건이 비었으면 다시 고른다
+          if (!maskSeen && !rows.some((r) => !r.dataset.nsStale) && Date.now() - qAt > 3000 * qPresses && qPresses < 4) {
+            await fillConds();
+            pressQ(['key', 'mouse', 'click'][qPresses - 1]);
+            qPresses++;
+          }
+        }
+        if (Date.now() > end) {
+          // 멈춘 까닭을 로그에서 가릴 수 있게: 몇 번 눌렀는지, 가림막(처리중)이 떴는지, 표 행 수
+          throw new Error(`시간 초과: 조회 결과 (조회 ${qPresses}번 누름, 처리중 표시 ${maskSeen ? '있었음' : '없었음'}, 표 행 ${dataRows().length}개)`);
+        }
+        await wait(100);
+      }
     } finally {
       mo.disconnect();
     }
@@ -247,7 +293,7 @@ async function runNeisQuery(conds, screenName, T, capture) {
     // 6) 첫 번째 입력 가능한 학생 칸 강조 (일괄 입력 실행이 이 칸부터 시작)
     //    사이드패널이 키보드 포커스를 쥐고 있어 커서가 그려지지 않으므로 테두리로 강조한다.
     //    입력이 들어오면(input 이벤트) 강조를 지운다.
-    at(7, '첫 입력칸');
+    at(8, '첫 입력칸');
     const allRows = dataRows();
     const startIdx = allRows.findIndex(editorOf);
     if (startIdx < 0) throw new Error('입력할 수 있는 칸이 있는 학생 행이 없습니다');
@@ -271,8 +317,8 @@ async function runNeisQuery(conds, screenName, T, capture) {
       return cell ? cell.getAttribute('aria-label').replace(/^\d+행 (마지막 행 )?성명 /, '').trim() : '';
     });
     const readonlyRows = rows.filter((r) => !editorOf(r)).length;
-    at(8, '완료');
-    return { ok: true, stepNo: 8, step: '완료', names, readonlyRows, timeline, ...used };
+    at(9, '완료');
+    return { ok: true, stepNo: 9, step: '완료', names, readonlyRows, timeline, ...used };
   } catch (e) {
     return { ok: false, stepNo, step, error: e.message, dialogText, timeline };
   }

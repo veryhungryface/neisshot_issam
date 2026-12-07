@@ -10,6 +10,7 @@
   if (new URLSearchParams(location.search).get('school') === 'elem') {
     SPEC.roles = SPEC.roles.filter((c) => !['002002', '118001', '002003', '101000'].includes(c));
   }
+  const QUIRK_REOPEN = new URLSearchParams(location.search).get('quirk') === 'reopen';
   const KIDS = {};
   SPEC.menus.forEach((m) => { (KIDS[m.parent] = KIDS[m.parent] || []).push(m.code); });
   Object.values(KIDS).forEach((k) => k.sort());   // NEIS menu codes run in display order (AMCMC40043, 40044 …)
@@ -331,6 +332,18 @@
       // (이전 조회 결과가 잠깐 보였다가 비워짐, 2026-11-24 정식 나이스 로그)
       const t = tabs.get(name);
       const host = t.panel.firstChild;
+      // &quirk=reopen (가설): 초기화가 늦게(2초 뒤) 오고, 그동안 [조회]는 먹지 않으며, 가림막 없이 화면이 새 요소로 바뀐다
+      //   (2026-11-30 정식 나이스 초등 행발: 다시 연 화면에서 조회 결과가 30초 동안 안 나옴)
+      if (QUIRK_REOPEN) {
+        t.panel.dataset.resetting = '1';
+        setTimeout(async () => {
+          const res = await api('screen.do', { name });
+          host.textContent = '';
+          delete t.panel.dataset.resetting;
+          if (FLOWS[name]) FLOWS[name](host, res.screen, res); else genericScreen(host, res.screen, res);
+        }, 2000);
+        return;
+      }
       setTimeout(async () => {
         busy(true, t.panel);
         const res = await api('screen.do', { name });
@@ -754,6 +767,7 @@
 
     const cond = () => Object.fromEntries(conds.map(([n]) => [n, ctl[n].value()]));
     async function load(keep = false) {
+      if (root.closest('[role=tabpanel]')?.dataset.resetting) return;   // &quirk=reopen: 초기화 중에는 조회가 먹지 않는다
       const c = cond();
       const miss = conds.find(([n]) => c[n] === NONE);
       if (miss) return alert(`${miss[0]}을(를) 선택하십시오.`);
