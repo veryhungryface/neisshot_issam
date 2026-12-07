@@ -43,7 +43,8 @@
   "commands": {
     "open-side-panel": {
       "suggested_key": {
-        "default": "Alt+G"
+        "default": "Alt+S",
+        "mac": "Alt+S"
       },
       "description": "나이스입력도우미 사이드패널 열기"
     }

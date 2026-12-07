@@ -174,7 +174,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
 
 // ──────────────────────────────────────────────────────────────
-// [추가] 단축키(Alt+G)로 사이드패널 열기 (manifest commands.open-side-panel)
+// [추가] 단축키(Alt+S, 맥 Option+S)로 사이드패널 열기 (manifest commands.open-side-panel)
 //   · 키 입력은 사용자 제스처로 인정되어 sidePanel.open() 호출 가능
 //   · onCommand 의 tab 인자를 그대로 사용해 제스처 컨텍스트 유지
 // ──────────────────────────────────────────────────────────────
