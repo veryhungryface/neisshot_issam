@@ -16,12 +16,12 @@
   const status = document.getElementById('devQuickQueryStatus');
   if (!IS_DEV_INSTALL || !devTools) return;
   // 개발용 칸은 평소 숨긴다 (테스트판을 받은 선생님·웹 담당자 화면에 보이지 않게).
-  //  자동 입력 로그 파일은 숨겨도 그대로 남는다. 개발자는 사이드패널을 한 번 클릭한 뒤 Ctrl+Shift+D (맥은 Cmd+Shift+D 도 됨)로
-  //  켜고 끈다 (이 브라우저에 기억). 한글 입력 상태에서는 e.key 가 'ㅇ' 이므로 키 위치(e.code)로 본다.
+  //  자동 입력 로그 파일은 숨겨도 그대로 남는다. 개발자는 사이드패널을 한 번 클릭한 뒤 Alt+S (맥은 Option+S)로
+  //  켜고 끈다 (이 브라우저에 기억). 한글 입력 상태에서는 e.key 가 'ㄴ', 맥 Option+S 는 'ß' 이므로 키 위치(e.code)로 본다.
   const DEV_KEY = 'nsDevToolsVisible';
   devTools.hidden = localStorage.getItem(DEV_KEY) !== '1';
   document.addEventListener('keydown', (e) => {
-    if (!((e.ctrlKey || e.metaKey) && e.shiftKey && e.code === 'KeyD')) return;
+    if (!(e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === 'KeyS')) return;
     e.preventDefault();
     devTools.hidden = !devTools.hidden;
     localStorage.setItem(DEV_KEY, devTools.hidden ? '0' : '1');
