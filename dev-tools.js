@@ -15,7 +15,16 @@
   const diagBtn = document.getElementById('btnDevSaveDiag');
   const status = document.getElementById('devQuickQueryStatus');
   if (!IS_DEV_INSTALL || !devTools) return;
-  devTools.hidden = false;
+  // 개발용 칸은 평소 숨긴다 (테스트판을 받은 선생님·웹 담당자 화면에 보이지 않게).
+  //  자동 입력 로그 파일은 숨겨도 그대로 남는다. 개발자는 사이드패널에서 Ctrl+Shift+D 로 켜고 끈다 (이 브라우저에 기억).
+  const DEV_KEY = 'nsDevToolsVisible';
+  devTools.hidden = localStorage.getItem(DEV_KEY) !== '1';
+  document.addEventListener('keydown', (e) => {
+    if (!(e.ctrlKey && e.shiftKey && (e.key === 'D' || e.key === 'd'))) return;
+    e.preventDefault();
+    devTools.hidden = !devTools.hidden;
+    localStorage.setItem(DEV_KEY, devTools.hidden ? '0' : '1');
+  });
 
   const setStatus = (text) => { if (status) status.textContent = text; };
   const isRealNeis = (url) => { try { return /(^|\.)neis\.go\.kr$/.test(new URL(url).hostname); } catch { return false; } };

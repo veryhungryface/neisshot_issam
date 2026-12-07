@@ -177,7 +177,8 @@ try {
   const kindArg = [...args].find((a) => a.startsWith('--kind='))?.slice(7);
   const kind = kindArg || (args.has('--seteuk') ? 'seteuk' : 'behavior');
   const sampleBtn = { seteuk: 'btnDevSampleSeteuk', behavior: 'btnDevSampleBehavior' }[kind] || `btnDevSample-${kind}`;
-  const hasBtn = await panelConn.ev(`!!document.getElementById('${sampleBtn}') && !document.getElementById('devTools').hidden`);
+  // 개발용 칸은 평소 숨겨져 있다 (Ctrl+Shift+D). 버튼은 숨겨져도 누를 수 있으므로 개발 설치인지(nsAutoLog)만 본다
+  const hasBtn = await panelConn.ev(`!!document.getElementById('${sampleBtn}') && !!window.nsAutoLog`);
   if (!hasBtn) { result.사유.push('사이드패널에 개발용 예시 버튼이 없음 (압축해제 설치인지, dev-tools.js 가 실행 중 오류로 멈췄는지 확인)'); throw null; }
 
   log(`${kind} 예시 받기 → 자동 입력`);
