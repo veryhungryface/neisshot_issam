@@ -303,7 +303,6 @@ async function injectData(tabCount, { forceTab = false, saveNote = '⚠️ 저�
 
         let successCount = 0;
         const KEY_EVENT_DELAY = Math.max(8, Math.round(DELAYS.tab * 0.5));
-        const FALLBACK_FOCUS_DELAY = Math.max(8, Math.round(DELAYS.focus * 0.75));
 
         const isEditableInput = (element) => {
           if (!element || !(element instanceof HTMLElement)) return false;
@@ -322,15 +321,6 @@ async function injectData(tabCount, { forceTab = false, saveNote = '⚠️ 저�
           return element.isContentEditable || element.getAttribute('role') === 'textbox';
         };
 
-        const isVisibleInput = (element) => {
-          const rect = element.getBoundingClientRect();
-          const style = window.getComputedStyle(element);
-          return rect.width > 0 &&
-            rect.height > 0 &&
-            style.display !== 'none' &&
-            style.visibility !== 'hidden';
-        };
-
         const getActiveInput = () => {
           if (isEditableInput(document.activeElement)) return document.activeElement;
 
@@ -342,45 +332,6 @@ async function injectData(tabCount, { forceTab = false, saveNote = '⚠️ 저�
             document.querySelector('.cl-grid-row.cl-selected input.cl-text') ||
             document.querySelector('.cl-grid-row.cl-editing textarea.cl-text') ||
             document.querySelector('.cl-grid-row.cl-editing input.cl-text');
-        };
-
-        const getFocusableInputs = () => Array.from(document.querySelectorAll([
-          'textarea',
-          'input:not([type="hidden"]):not([type="button"]):not([type="submit"]):not([type="reset"])',
-          '[contenteditable="true"]',
-          '[role="textbox"]',
-        ].join(','))).filter((element) => isEditableInput(element) && isVisibleInput(element));
-
-        const focusInput = async (element) => {
-          if (!element) return null;
-          element.scrollIntoView({ behavior: 'auto', block: 'center' });
-          await wait(FALLBACK_FOCUS_DELAY);
-          element.focus({ preventScroll: true });
-          await wait(FALLBACK_FOCUS_DELAY);
-
-          if (document.activeElement !== element && typeof element.click === 'function') {
-            element.click();
-            await wait(FALLBACK_FOCUS_DELAY);
-            element.focus({ preventScroll: true });
-          }
-
-          return getActiveInput();
-        };
-
-        const focusNextInput = async (fromElement) => {
-          const inputs = getFocusableInputs();
-          if (inputs.length === 0) return null;
-
-          let index = inputs.indexOf(fromElement);
-          if (index === -1 && fromElement?.compareDocumentPosition) {
-            index = inputs.findIndex((input) =>
-              Boolean(fromElement.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING)
-            );
-            index = index === -1 ? inputs.length - 1 : index - 1;
-          }
-
-          const nextInput = inputs[(Math.max(index, -1) + 1) % inputs.length];
-          return focusInput(nextInput);
         };
 
         // 활성화된 입력 요소 확인 (사용자가 클릭한 요소 우선!)
@@ -400,10 +351,10 @@ async function injectData(tabCount, { forceTab = false, saveNote = '⚠️ 저�
 
         console.log('✅ 활성화된 입력 요소 발견! 입력 시작');
 
-        // Tab 키 이벤트 헬퍼. 일반 웹폼은 synthetic Tab으로 포커스가 이동하지 않아 직접 다음 입력칸을 잡는다.
+        // Tab 키 이벤트 헬퍼: NEIS 그리드가 Tab 이벤트를 받아 포커스 이동을 처리한다.
+        //  (웹스토어 1.4.1 과 같게: 포커스가 안 움직였을 때 다음 입력칸을 직접 잡던 대체 동작은 넣지 않는다)
         const pressTab = async (element) => {
-          const startInput = getActiveInput() || (isEditableInput(element) ? element : null);
-          const target = startInput || element || document.activeElement || document.body;
+          const target = element || document.activeElement || document.body;
           const tabDown = new KeyboardEvent('keydown', {
             key: 'Tab', code: 'Tab', keyCode: 9, which: 9,
             bubbles: true, cancelable: true
@@ -415,11 +366,6 @@ async function injectData(tabCount, { forceTab = false, saveNote = '⚠️ 저�
           await wait(KEY_EVENT_DELAY);
           target.dispatchEvent(tabUp);
           await wait(DELAYS.tab);
-
-          const movedInput = getActiveInput();
-          if (movedInput && movedInput !== startInput) return movedInput;
-
-          return focusNextInput(startInput || target);
         };
 
         // 값 입력 (APPEND_CONFIG 반영 → 네이티브 setter → input/change/blur 이벤트)
@@ -839,14 +785,13 @@ async function injectData(tabCount, { forceTab = false, saveNote = '⚠️ 저�
 
               // 설정된 횟수만큼 Tab
               for (let t = 0; t < TABS_PER_ROW; t++) {
-                const movedInput = await pressTab(currentInput);
-                if (movedInput) currentInput = movedInput;
+                await pressTab(document.activeElement || currentInput);
                 await wait(DELAYS.tab);
               }
               await wait(DELAYS.afterTab);
 
               // 새로 활성화된 입력 요소 찾기 (textarea 또는 input)
-              const newInput = getActiveInput() || currentInput;
+              const newInput = getActiveInput();
               if (newInput) currentInput = newInput;
             }
 
