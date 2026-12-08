@@ -698,7 +698,10 @@ async function injectData(tabCount, { forceTab = false, saveNote = '⚠️ 저�
           return { startNo, findRow, editorIn, colOf, cellText, rowOf: (el) => (el.closest('[role="row"], .cl-grid-row') || cellUnder(el)?.closest('[role="row"], .cl-grid-row')) };
         };
 
-        const gridCtx = USE_TAB_MODE ? null : findGridContext(activeInput);
+        // 표 구조 방식은 학생 반·번호가 온 데이터(학생 맞춰 넣기)에만 쓴다.
+        //  문장만 온 데이터는 웹스토어 1.4.1 과 같게 Tab 으로 다음 칸에 넣는다: 표 방식은 다음 행을 그리는 게 늦으면
+        //  거기서 말없이 끝나, 초등 학기말종합의견에서 중간에 멈췄다 (2026-12-08 보고).
+        const gridCtx = USE_TAB_MODE || !students ? null : findGridContext(activeInput);
         let mode = gridCtx ? 'grid' : 'tab';
         console.log(`입력 방식: ${mode === 'grid' ? '표 구조(HTML)' : `Tab ${TABS_PER_ROW}회`}`);
         let skipped = 0;
