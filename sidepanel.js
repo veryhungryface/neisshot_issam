@@ -595,20 +595,32 @@ async function injectData(tabCount, { forceTab = false, saveNote = '⚠️ 저�
             ?.closest('[data-role="scroll-container"]') || row.closest('[data-role="scroll-container"]') || row.parentElement;
           const atEnd = (el) => el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
           const shownRows = () => rowsOf().map(rowNo).join(',');
+          // 스크롤한 뒤 표가 새 행을 그릴 때까지 짧게 나눠 확인하며 기다린다 (최대 maxMs).
+          //  정해진 짧은 시간만 기다리면 표가 늦게 그려지는 컴퓨터에서 '끝에 닿음'으로 잘못 보고 멈췄다 (2026-12-08 보고).
+          //  표가 바로 그려지면 지금과 같이 빨리 넘어간다.
+          const settleUntil = async (before, maxMs = 1000) => {
+            const end = Date.now() + maxMs;
+            await wait(Math.max(30, DELAYS.tab));
+            while (shownRows() === before && Date.now() < end) await wait(60);
+            return shownRows() !== before;
+          };
+          // 막대로 행이 바뀌는 표인지 (처음 한 번 보고 기억: 막대가 안 먹는 표에서 학생마다 1초씩 기다리지 않게)
+          let barWorks = null;
           const scrollDown = async () => {
             const step = rowStep;
-            const settle = () => wait(Math.max(30, DELAYS.tab));
+            const before = shownRows();
             if (scroller) {
               if (atEnd(scroller)) return false;
               scroller.scrollTop += step;
-              await settle();
+              await settleUntil(before);
               return true;
             }
-            const before = shownRows();
             if (customBar && !atEnd(customBar)) {
+              const top = customBar.scrollTop;
               customBar.scrollTop += step;
-              await settle();
-              if (shownRows() !== before) return true;
+              // 막대가 실제로 움직였을 때만 오래 기다린다 (작은 이동을 무시하는 표는 바로 휠로 넘어간다)
+              const moved = customBar.scrollTop !== top;
+              if (await settleUntil(before, moved && barWorks !== false ? 1000 : 0)) { barWorks = true; return true; }
             }
             // 막대가 없거나 움직여도 행이 그대로면 행 위에 마우스 휠을 보낸다
             const rowsBox = rowsBoxOf();
@@ -617,8 +629,9 @@ async function injectData(tabCount, { forceTab = false, saveNote = '⚠️ 저�
               deltaY: step, deltaMode: 0, bubbles: true, cancelable: true,
               clientX: box.left + box.width / 2, clientY: box.top + box.height / 2,
             }));
-            await settle();
-            return shownRows() !== before;
+            const ok = await settleUntil(before);
+            if (ok && customBar && barWorks === null) barWorks = false;
+            return ok;
           };
           const findRow = async (no) => {
             for (let attempt = 0; attempt < 30; attempt++) {
@@ -656,20 +669,27 @@ async function injectData(tabCount, { forceTab = false, saveNote = '⚠️ 저�
               if (!i) note('처음');
               const before = Math.round(b.top);
               const moved = () => { const x = find(); return !x || Math.round(x.getBoundingClientRect().top) !== before; };
-              if (bar && (dir > 0 ? !atEnd(bar) : bar.scrollTop > 0)) {
-                bar.scrollTop += dir * unit;
+              // 움직인 뒤 행이 다시 그려질 때까지 짧게 나눠 확인하며 기다린다 (늦게 그려지는 컴퓨터, 2026-12-08)
+              const settleMoved = async (maxMs) => {
                 await wait(Math.max(80, DELAYS.tab));
+                for (const end = Date.now() + maxMs; !moved() && Date.now() < end;) await wait(60);
+                return moved();
+              };
+              if (bar && (dir > 0 ? !atEnd(bar) : bar.scrollTop > 0)) {
+                const top = bar.scrollTop;
+                bar.scrollTop += dir * unit;
+                const ok = await settleMoved(bar.scrollTop !== top ? 1000 : 0);
                 note(`막대 ${dir > 0 ? '+' : '-'}${unit}`);
-                if (moved()) continue;
+                if (ok) continue;
               }
               const box = rowsBoxOf().getBoundingClientRect();
               rowsBoxOf().dispatchEvent(new WheelEvent('wheel', {
                 deltaY: dir * unit, deltaMode: 0, bubbles: true, cancelable: true,
                 clientX: box.left + box.width / 2, clientY: box.top + box.height / 2,
               }));
-              await wait(Math.max(80, DELAYS.tab));
+              const ok = await settleMoved(1000);
               note(`휠 ${dir * unit}`);
-              if (!moved()) return;
+              if (!ok) return;
             }
           };
           const editorIn = async (r) => {
@@ -778,12 +798,14 @@ async function injectData(tabCount, { forceTab = false, saveNote = '⚠️ 저�
           }
         } else {
           let currentInput = activeInput;
+          var tabStuck = [];
 
           for (let i = 0; i < list.length; i++) {
             const textData = list[i];
 
             // 첫 번째가 아니면 Tab으로 다음 행 이동
             if (i > 0) {
+              const prevWhere = `${currentInput?.closest?.('[role="row"], .cl-grid-row')?.getAttribute('aria-rowindex') || ''}@${currentInput ? Math.round(currentInput.getBoundingClientRect().top) : ''}`;
               console.log(`${i}번: Tab ${TABS_PER_ROW}회로 다음 행 이동...`);
 
               // 설정된 횟수만큼 Tab
@@ -795,6 +817,12 @@ async function injectData(tabCount, { forceTab = false, saveNote = '⚠️ 저�
 
               // 새로 활성화된 입력 요소 찾기 (textarea 또는 input)
               const newInput = getActiveInput();
+              // 로그용: Tab 뒤에도 같은 칸(같은 요소·같은 행·같은 위치)이거나 입력칸이 없으면 몇 번째였는지 남긴다 (글자는 남기지 않는다)
+              //  입력칸 하나를 행마다 옮겨 쓰는 표도 있어 요소만 같다고 안 움직인 것으로 보지 않는다.
+              const where = (el) => `${el?.closest?.('[role="row"], .cl-grid-row')?.getAttribute('aria-rowindex') || ''}@${el ? Math.round(el.getBoundingClientRect().top) : ''}`;
+              if (!newInput || (newInput === currentInput && where(newInput) === prevWhere)) {
+                if (tabStuck.length < 10) tabStuck.push({ 순서: i + 1, 까닭: newInput ? '같은 칸' : '입력칸 없음', 포커스: document.activeElement?.tagName?.toLowerCase() || '없음' });
+              }
               if (newInput) currentInput = newInput;
             }
 
@@ -812,7 +840,7 @@ async function injectData(tabCount, { forceTab = false, saveNote = '⚠️ 저�
           }
         }
 
-        return { success: true, total: list.length, count: successCount, skipped, mode, openStats, openFails };
+        return { success: true, total: list.length, count: successCount, skipped, mode, openStats, openFails, tabStuck: typeof tabStuck === 'undefined' ? undefined : tabStuck };
       },
       args: [dataList, tabCount, appendConfig, delays, forceTab, students]
     }).then((results) => {
@@ -828,6 +856,7 @@ async function injectData(tabCount, { forceTab = false, saveNote = '⚠️ 저�
       let matchError = null;
       const openStats = {};
       const openFails = [];
+      const tabStuck = [];
 
       if (results) {
         for (const r of results) {
@@ -842,6 +871,7 @@ async function injectData(tabCount, { forceTab = false, saveNote = '⚠️ 저�
               if (r.result.mismatch) mismatch.push(...r.result.mismatch);
               for (const [k, v] of Object.entries(r.result.openStats || {})) openStats[k] = (openStats[k] || 0) + v;
               if (r.result.openFails) openFails.push(...r.result.openFails);
+              if (r.result.tabStuck) tabStuck.push(...r.result.tabStuck);
               allNoCursor = false;
             } else if (r.result.error !== 'NO_CURSOR') {
               allNoCursor = false;
@@ -877,7 +907,7 @@ async function injectData(tabCount, { forceTab = false, saveNote = '⚠️ 저�
           '※ 반드시 입력칸을 클릭한 상태에서 버튼을 눌러야 합니다.'
         );
       }
-      return { total: totalCount, count: successCount, skipped: skippedCount, modes, notFound, mismatch, openStats, openFails, matchError, noCursor: !hasSuccess && allNoCursor };
+      return { total: totalCount, count: successCount, skipped: skippedCount, modes, notFound, mismatch, openStats, openFails, tabStuck, matchError, noCursor: !hasSuccess && allNoCursor };
     }).catch((err) => {
       console.error('executeScript 오류:', err);
       if (!quiet) showModal('⚠️ 나이스 페이지에서 실행해주세요!');
@@ -1424,6 +1454,28 @@ function summarize(report) {
     + (r.알림?.length ? `\n   나이스 알림(확인으로 닫음): ${r.알림.join(' / ')}` : '')).join('\n');
 }
 
+// 문장만 온 데이터: 사람이 커서를 둔 칸부터 Tab 으로 넣는다 (웹스토어 1.4.1 과 같은 방식).
+// 개발 설치(테스트판)는 끝나면 로그 파일을 남긴다: 다 못 넣었으면 '멈춤', 다 넣었으면 '성공'.
+async function runLegacyInput(guide, forcedTabCount) {
+  const tabCount = forcedTabCount || guide.tabCount;
+  const log = window.nsAutoLog || null;
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (log && tab) {
+    const { savedArray } = await chrome.storage.local.get(['savedArray']);
+    await log.start(tab, { 종류: `${guide.sourceLabel} 일괄 입력(문장만)`, 방식: 'Tab', 탭수: tabCount, 탭수강제: forcedTabCount !== null, 문장수: (savedArray || []).length }).catch(() => {});
+  }
+  let sum = null, error = null;
+  try { sum = await injectData(tabCount, { forceTab: forcedTabCount !== null }); } catch (e) { error = String(e?.message || e); }
+  if (!log || !tab) return;
+  const stuck = sum?.tabStuck?.length || 0;
+  const done = sum && !sum.noCursor && !sum.error && sum.total > 0 && sum.count + (sum.skipped || 0) >= sum.total && !stuck;
+  const why = error || sum?.error || (!sum ? '실행되지 않음' : sum.noCursor ? '커서(입력칸)가 없음'
+    : `${sum.total}건 중 ${sum.count}건 입력${sum.skipped ? `, ${sum.skipped}건 건너뜀` : ''}${stuck ? `, Tab 뒤 다음 칸으로 안 넘어감 ${stuck}번 (처음: ${sum.tabStuck[0].순서}번째)` : ''}`);
+  const res = await log.finish({ ok: !!done, stage: done ? '끝' : '일괄 입력', error: done ? null : why, sum }).catch(() => null);
+  const st = document.getElementById('autoStatus');
+  if (res?.name && st) st.textContent = `[개발용] 로그 파일: 다운로드 폴더의 ${res.name}`;
+}
+
 // '일괄 입력 실행' — 과세특·행특은 화면을 찾아 들어가 자동 입력, 그 밖은 커서를 둔 칸부터 (저장된 데이터 소스에 맞춰 이동 횟수 자동 적용)
 const btnExecute = document.getElementById('btnExecute');
 if (btnExecute) {
@@ -1436,7 +1488,7 @@ if (btnExecute) {
       const auto = autoScreenOf(res.savedCategory || '');
       // 탭 수 강제 설정을 켰으면 예전 방식 (사람이 커서를 둔 칸부터)
       if (auto && forcedTabCount === null) { runAutoInput(auto); return; }
-      injectData(forcedTabCount || guide.tabCount, { forceTab: forcedTabCount !== null });
+      runLegacyInput(guide, forcedTabCount);
     });
   });
 }

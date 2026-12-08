@@ -343,12 +343,15 @@ const CL = (() => {
       sc.addEventListener('scroll', () => { if (sc.scrollTop || sc.scrollLeft) { sc.scrollTop = 0; sc.scrollLeft = 0; } });
       // 정식 나이스처럼 막대는 행 단위로만 멈춘다: 행 높이보다 작은 이동은 되돌린다 (2026-11-24 시험)
       let snapping = false;
+      let slowTimer = 0;
+      const SLOW_DRAW = new URLSearchParams(location.search).get('quirk') === 'slowdraw';
       sb.addEventListener('scroll', () => {
         if (snapping) { snapping = false; return; }
         const snapped = Math.round(sb.scrollTop / ROW_H) * ROW_H;
         const atEndNow = sb.scrollTop + sb.clientHeight >= sb.scrollHeight - 1;
         if (!atEndNow && Math.abs(snapped - sb.scrollTop) > 1) { snapping = true; sb.scrollTop = snapped; }
-        draw();
+        // &quirk=slowdraw (가설): 느린 컴퓨터처럼 막대를 움직인 뒤 행을 늦게(0.4초) 다시 그린다
+        if (SLOW_DRAW) { clearTimeout(slowTimer); slowTimer = setTimeout(draw, 400); } else draw();
       });
       body.addEventListener('wheel', (ev) => { if (ev.target.closest('textarea')) return; sb.scrollTop += ev.deltaY; ev.preventDefault(); }, { passive: false });
     } else {

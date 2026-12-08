@@ -409,6 +409,8 @@
             마지막입력: info.sum ? {
               입력: info.sum.count, 건너뜀: info.sum.skipped, 표에없음: count(info.sum.notFound), 이름달라안넣음: count(info.sum.mismatch),
               편집기열기: info.sum.openStats || null, 못연칸: info.sum.openFails?.length ? info.sum.openFails : undefined,
+              방식: info.sum.modes?.length ? info.sum.modes.join(',') : undefined, 전체: info.sum.total,
+              Tab이동안됨: info.sum.tabStuck?.length ? info.sum.tabStuck : undefined,
             } : null,
             저장기록: info.save || null,
           },

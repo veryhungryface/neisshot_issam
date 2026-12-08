@@ -723,12 +723,20 @@ async function injectClubInPage(items, appendCfg) {
     if (r) return r;
     const bar = [...(masterGrid()?.querySelectorAll('.cl-scrollbar') || [])].find((e) => e.clientHeight > 0 && e.scrollHeight > e.clientHeight + 1);
     if (!bar) return null;
-    bar.scrollTop = 0; await wait(250);
+    // 스크롤한 뒤 학생목록이 새 행을 그릴 때까지 최대 1초 기다린다 (늦게 그려지는 컴퓨터에서 학생을 놓치지 않게)
+    const shown = () => rowsOf(masterGrid()).map((x) => num(cellAt(x, noCol)?.textContent)).join(',');
+    if (bar.scrollTop) {
+      const before = shown();
+      bar.scrollTop = 0; await wait(250);
+      for (const end = Date.now() + 750; shown() === before && Date.now() < end;) await wait(80);
+    }
     for (let i = 0; i < 60; i++) {
       if ((r = look())) return r;
       if (bar.scrollTop + bar.clientHeight >= bar.scrollHeight - 1) break;
+      const before = shown();
       bar.scrollTop += Math.max(20, Math.floor(bar.clientHeight * 0.7));
       await wait(250);
+      for (const end = Date.now() + 750; shown() === before && Date.now() < end;) await wait(80);
     }
     return look();
   };
