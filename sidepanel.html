@@ -49,7 +49,7 @@
 
     /* ===== 헤더 ===== */
     .app-header {
-      margin-bottom: 22px;
+      margin-bottom: 16px;
       flex-shrink: 0;
     }
 
@@ -112,8 +112,6 @@
 
     /* ===== 개인정보 안내 (항상 보임) ===== */
     .privacy-notice {
-      display: flex;
-      gap: 10px;
       margin-top: 12px;
       padding: 12px 13px;
       border-radius: 12px;
@@ -122,24 +120,34 @@
       word-break: keep-all;
     }
 
-    .privacy-notice svg {
-      flex-shrink: 0;
-      width: 20px;
-      height: 20px;
-      margin-top: 1px;
-    }
-
     .privacy-title {
-      font-size: 14px;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 17px;
       font-weight: 800;
-      line-height: 1.45;
+      line-height: 1.4;
+      letter-spacing: -0.5px;
     }
 
-    .privacy-desc {
-      margin-top: 4px;
-      font-size: 12px;
+    .privacy-title svg {
+      flex-shrink: 0;
+      width: 22px;
+      height: 22px;
+    }
+
+    .privacy-list {
+      margin: 6px 0 0;
+      padding: 0;
+      list-style: none;
+      font-size: 12.5px;
+      font-weight: 600;
+      letter-spacing: -0.4px;
       line-height: 1.5;
-      color: #d5d8dd;
+    }
+
+    .privacy-list li + li {
+      margin-top: 2px;
     }
 
     /* ===== 섹션 공통 ===== */
@@ -893,13 +901,16 @@
         <button class="gear-btn" id="optionsBtn" title="입력 속도 설정">⚙</button>
       </div>
       <p class="app-sub">사이트에서 전송된 데이터를 확인하고 NEIS에 한 번에 입력해 드립니다.</p>
-      <!-- 외부 전송 코드(fetch 등)를 추가하면 이 문구도 반드시 함께 고칠 것 -->
+      <!-- AI 호출, 외부 전송(fetch 등), 로그인·인증 자동화를 추가하면 이 문구도 반드시 함께 고칠 것 -->
       <div class="privacy-notice" role="note">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>
-        <div>
-          <div class="privacy-title">나이스 정보를 서버로 보내지 않습니다</div>
-          <div class="privacy-desc">입력할 내용은 이 PC의 브라우저에만 저장되고, ‘초기화’를 누르면 지워집니다.</div>
+        <div class="privacy-title">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>
+          <span>AI가 나이스 화면을 보지 않습니다</span>
         </div>
+        <ul class="privacy-list">
+          <li>로그인과 인증은 선생님이 직접 합니다.</li>
+          <li>나이스의 학생 정보는 이 컴퓨터 밖으로 나가지 않습니다.</li>
+        </ul>
       </div>
     </div>
 
